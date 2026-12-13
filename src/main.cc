@@ -610,11 +610,6 @@ int main() {
         g_xbus->Call("com.freebsdx.Power",
             static_cast<uint32_t>(PowerOpcode::Suspend), {}, [](const XBusMessage&) {});
     });
-    auto btn_hibernate = std::make_shared<ButtonWidget>("Hibernate", [](){
-        if (!g_xbus) return;
-        g_xbus->Call("com.freebsdx.Power",
-            static_cast<uint32_t>(PowerOpcode::Hibernate), {}, [](const XBusMessage&) {});
-    });
     auto btn_restart = std::make_shared<ButtonWidget>("Restart", [](){
         if (!g_xbus) return;
         g_xbus->Call("com.freebsdx.Power",
@@ -627,7 +622,6 @@ int main() {
     });
     auto power_buttons = std::make_shared<FlexRow>(std::vector<std::shared_ptr<Widget>>{
         btn_sleep, std::make_shared<Spacer>(8, 1),
-        btn_hibernate, std::make_shared<Spacer>(8, 1),
         btn_restart, std::make_shared<Spacer>(8, 1),
         btn_shutdown,
     });
