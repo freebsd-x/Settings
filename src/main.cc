@@ -499,7 +499,7 @@ int main() {
 
     // Passphrase entry for secured networks (hidden until user taps a secured SSID).
     auto passphrase_input = std::make_shared<TextInputWidget>("");
-    passphrase_input->setPlaceholder("Passphrase");
+    passphrase_input->setPlaceholder("Password (leave empty if it's saved)");
     passphrase_input->setFixedSize(380.0f, 36.0f);
     auto selected_ssid   = std::make_shared<std::string>();
     auto connect_btn     = std::make_shared<ButtonWidget>("Connect",
@@ -773,15 +773,30 @@ int main() {
         g_xbus->Call("com.freebsdx.Power",
             static_cast<uint32_t>(PowerOpcode::Suspend), {}, [](const XBusMessage&) {});
     });
-    auto btn_restart = std::make_shared<ButtonWidget>("Restart", [](){
-        if (!g_xbus) return;
-        g_xbus->Call("com.freebsdx.Power",
-            static_cast<uint32_t>(PowerOpcode::Reboot), {}, [](const XBusMessage&) {});
+    // These two ask first: the row under the buttons says what, and waits for a yes.
+    auto power_ask = std::make_shared<FlexColumn>();
+    auto askPower = [power_ask](const char* question, const char* yes, const char* service, uint32_t op) {
+        power_ask->clearChildren();
+        auto label = std::make_shared<TextWidget>(question, 13.0f);
+        auto go = std::make_shared<ButtonWidget>(yes, [power_ask, service, op]() {
+            if (g_xbus) g_xbus->Call(service, op, {}, [](const XBusMessage&) {});
+            power_ask->clearChildren();
+        });
+        auto no = std::make_shared<ButtonWidget>("Cancel", [power_ask]() { power_ask->clearChildren(); });
+        for (const auto& b : {go, no}) b->setPadding(12);
+        power_ask->addChild(std::make_shared<Spacer>(1, 10));
+        power_ask->addChild(label);
+        power_ask->addChild(std::make_shared<Spacer>(1, 6));
+        power_ask->addChild(std::make_shared<FlexRow>(std::vector<std::shared_ptr<Widget>>{
+            go, std::make_shared<Spacer>(8, 1), no}));
+    };
+    auto btn_restart = std::make_shared<ButtonWidget>("Restart", [askPower](){
+        askPower("Restart the computer? Save your work first.", "Restart Now", "com.freebsdx.Power",
+                 static_cast<uint32_t>(PowerOpcode::Reboot));
     });
-    auto btn_shutdown = std::make_shared<ButtonWidget>("Shut Down", [](){
-        if (!g_xbus) return;
-        g_xbus->Call("com.freebsdx.System",
-            static_cast<uint32_t>(SystemOpcode::Shutdown), {}, [](const XBusMessage&) {});
+    auto btn_shutdown = std::make_shared<ButtonWidget>("Shut Down", [askPower](){
+        askPower("Shut the computer down? Save your work first.", "Shut Down Now", "com.freebsdx.System",
+                 static_cast<uint32_t>(SystemOpcode::Shutdown));
     });
     for (const auto& b : {btn_sleep, btn_restart, btn_shutdown}) b->setPadding(12);
     auto power_buttons = std::make_shared<FlexRow>(std::vector<std::shared_ptr<Widget>>{
@@ -790,7 +805,8 @@ int main() {
         btn_shutdown,
     });
     auto tile_power_btns = std::make_shared<ListTileWidget>();
-    tile_power_btns->setSubtitle(power_buttons);
+    tile_power_btns->setSubtitle(std::make_shared<FlexColumn>(
+        std::vector<std::shared_ptr<Widget>>{power_buttons, power_ask}));
 
     auto s_power = section("POWER", {tile_battery, tile_sleep, tile_lid, tile_power_btns});
 
