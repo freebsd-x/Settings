@@ -2,6 +2,9 @@
 #include "xkit/application.h"
 #include "xkit/xbus_client.h"
 #include "shared/protocol.h"
+#include <sys/utsname.h>
+#include <algorithm>
+#include <cstdlib>
 #include <memory>
 #include <cstring>
 #include <iostream>
@@ -46,6 +49,38 @@ static void cfg_set(const char* key, const char* value) {
     std::strncpy(cv.value_, value, sizeof(cv.value_) - 1);
     g_xbus->Call("com.freebsdx.Configuration", 0x02,
         {reinterpret_cast<const uint8_t*>(&cv), sizeof(cv)}, [](const XBusMessage&) {});
+}
+
+// A row of choices: each circle and its label on one line, level with each other.
+static std::shared_ptr<Widget> radio_row(const std::shared_ptr<RadioGroupController>& group,
+                                         const std::vector<std::string>& labels) {
+    std::vector<std::shared_ptr<Widget>> row;
+    for (size_t i = 0; i < labels.size(); ++i) {
+        if (i) row.push_back(std::make_shared<Spacer>(14, 1));
+        row.push_back(std::make_shared<RadioButtonWidget>(group, static_cast<int>(i)));
+        row.push_back(std::make_shared<Spacer>(6, 1));
+        row.push_back(std::make_shared<TextWidget>(labels[i], 13.0f));
+    }
+    auto out = std::make_shared<FlexRow>(std::move(row));
+    out->setCrossAxisAlignment(CrossAxisAlignment::Center);
+    return out;
+}
+
+// The system this runs on: "FreeBSD 15.1-RELEASE-p5".
+static std::string os_release() {
+    utsname u{};
+    if (::uname(&u) != 0) return "FreeBSD";
+    return std::string(u.sysname) + " " + u.release;
+}
+
+// The primary output's scale, from the list of outputs (its reply, or the
+// broadcast of a change). One that isn't offered here (3×) selects none.
+static void show_scale(SegmentedControlWidget& seg, const XBusMessage& m) {
+    DisplayOutputList list{};
+    std::memcpy(&list, m.payload_, sizeof(list));
+    if (list.count_ == 0) return;
+    const float sc = list.outputs_[0].scale_;
+    seg.setSelected(sc == 1.0f ? 0 : sc == 1.5f ? 1 : sc == 2.0f ? 2 : -1);
 }
 
 // Build a section card: the bold title row is a collapsible disclosure header
@@ -97,6 +132,120 @@ int main() {
         .setSubtitle(accent_seg);
 
     auto s_appearance = section("APPEARANCE", {tile_dark, tile_accent});
+
+    // ── Accessibility ──────────────────────────────────────────────────────
+    // One setting each, shared with the shell's panels; the compositor applies
+    // them at once and tells every app. Sent whole (A11yPanel), but for the text
+    // size, which has four steps there's only an on/off for in it.
+    auto a11y = std::make_shared<AccessibilitySettings>();
+    a11y->magnifier_scale_    = 200;
+    a11y->slow_keys_delay_ms_ = 300;
+    a11y->cursor_size_        = 1;
+    // Nothing is sent before the settings were read: it would reset the others.
+    auto a11y_known = std::make_shared<bool>(false);
+    auto a11y_send = [a11y, a11y_known]() {
+        if (!g_xbus || !*a11y_known) return;
+        g_xbus->Call("com.freebsdx.A11yPanel",
+            static_cast<uint32_t>(AccessibilityPanelOpcode::SetSettings),
+            {reinterpret_cast<const uint8_t*>(a11y.get()), sizeof(*a11y)}, nullptr);
+    };
+    auto a11y_switch = [a11y, a11y_send](uint32_t AccessibilitySettings::* field) {
+        return std::make_shared<SwitchWidget>(false, [a11y, a11y_send, field](bool v) {
+            (*a11y).*field = v ? 1u : 0u;
+            a11y_send();
+        });
+    };
+    auto a11y_contrast_sw  = a11y_switch(&AccessibilitySettings::high_contrast_);
+    auto a11y_magnifier_sw = a11y_switch(&AccessibilitySettings::magnifier_);
+    auto a11y_motion_sw    = a11y_switch(&AccessibilitySettings::reduce_motion_);
+    auto a11y_reader_sw    = a11y_switch(&AccessibilitySettings::screen_reader_);
+    auto a11y_sticky_sw    = a11y_switch(&AccessibilitySettings::sticky_keys_);
+    auto a11y_slow_sw      = a11y_switch(&AccessibilitySettings::slow_keys_);
+    auto a11y_bounce_sw    = a11y_switch(&AccessibilitySettings::bounce_keys_);
+
+    auto a11y_text_seg = std::make_shared<SegmentedControlWidget>(
+        std::vector<std::string>{"Small", "Normal", "Large", "Larger"}, 1,
+        [a11y](int idx) {
+            if (!g_xbus || idx < 0 || idx > 3) return;
+            a11y->large_text_ = idx >= 2 ? 1u : 0u;   // the same setting, as A11yPanel has it
+            AccessibilityFontRequest req{};
+            req.preset_ = static_cast<uint32_t>(idx);
+            g_xbus->Call("com.freebsdx.A11ySettings",
+                static_cast<uint32_t>(AccessibilitySettingsOpcode::SetFontSize),
+                {reinterpret_cast<const uint8_t*>(&req), sizeof(req)}, nullptr);
+        });
+    auto a11y_cursor_seg = std::make_shared<SegmentedControlWidget>(
+        std::vector<std::string>{"Normal", "Large", "Larger", "Largest"}, 0,
+        [a11y, a11y_send](int idx) {
+            if (idx < 0 || idx > 3) return;
+            a11y->cursor_size_ = static_cast<uint32_t>(idx) + 1;
+            a11y_send();
+        });
+    static constexpr uint32_t kZooms[]  = {150, 200, 300, 400};    // percent
+    static constexpr uint32_t kDelays[] = {100, 300, 500, 1000};   // ms
+    auto a11y_zoom_seg = std::make_shared<SegmentedControlWidget>(
+        std::vector<std::string>{"150%", "200%", "300%", "400%"}, 1,
+        [a11y, a11y_send](int idx) {
+            if (idx < 0 || idx > 3) return;
+            a11y->magnifier_scale_ = kZooms[idx];
+            a11y_send();
+        });
+    auto a11y_delay_seg = std::make_shared<SegmentedControlWidget>(
+        std::vector<std::string>{"0.1 s", "0.3 s", "0.5 s", "1 s"}, 1,
+        [a11y, a11y_send](int idx) {
+            if (idx < 0 || idx > 3) return;
+            a11y->slow_keys_delay_ms_ = kDelays[idx];
+            a11y_send();
+        });
+
+    // Show the settings as they are (read at start, and whenever one changes).
+    auto a11y_show = [=](const AccessibilitySettings& st) {
+        const auto nearest = [](const uint32_t (&steps)[4], uint32_t v) {
+            int best = 0;
+            for (int i = 1; i < 4; ++i)
+                if (std::abs(static_cast<int>(steps[i]) - static_cast<int>(v)) <
+                    std::abs(static_cast<int>(steps[best]) - static_cast<int>(v))) best = i;
+            return best;
+        };
+        *a11y = st;
+        *a11y_known = true;
+        a11y_contrast_sw->setValue(st.high_contrast_ != 0);
+        a11y_magnifier_sw->setValue(st.magnifier_ != 0);
+        a11y_motion_sw->setValue(st.reduce_motion_ != 0);
+        a11y_reader_sw->setValue(st.screen_reader_ != 0);
+        a11y_sticky_sw->setValue(st.sticky_keys_ != 0);
+        a11y_slow_sw->setValue(st.slow_keys_ != 0);
+        a11y_bounce_sw->setValue(st.bounce_keys_ != 0);
+        a11y_cursor_seg->setSelected(static_cast<int>(std::clamp(st.cursor_size_, 1u, 4u)) - 1);
+        a11y_zoom_seg->setSelected(nearest(kZooms, st.magnifier_scale_));
+        a11y_delay_seg->setSelected(nearest(kDelays, st.slow_keys_delay_ms_));
+    };
+
+    auto a11y_tile = [](const char* title, const char* what, std::shared_ptr<Widget> sw) {
+        auto t = std::make_shared<ListTileWidget>();
+        t->setTitle(std::make_shared<TextWidget>(title, 15.0f))
+          .setSubtitle(std::make_shared<TextWidget>(what, 12.0f))
+          .setTrailing(std::move(sw));
+        return t;
+    };
+    auto a11y_choice = [](const char* title, std::shared_ptr<Widget> seg) {
+        auto t = std::make_shared<ListTileWidget>();
+        t->setTitle(std::make_shared<TextWidget>(title, 15.0f)).setSubtitle(std::move(seg));
+        return t;
+    };
+    auto s_accessibility = section("ACCESSIBILITY", {
+        a11y_tile("High Contrast", "Dark areas turn black and light text turns white", a11y_contrast_sw),
+        a11y_choice("Text Size", a11y_text_seg),
+        a11y_choice("Cursor Size", a11y_cursor_seg),
+        a11y_tile("Magnifier", "Zoom the screen in around the pointer", a11y_magnifier_sw),
+        a11y_choice("Magnifier Zoom", a11y_zoom_seg),
+        a11y_tile("Reduce Motion", "Windows and scrolling move at once, without sliding", a11y_motion_sw),
+        a11y_tile("Screen Reader", "Speak the control that has the keyboard", a11y_reader_sw),
+        a11y_tile("Sticky Keys", "Tap Ctrl, Shift, Alt or Super, then the other key; tap twice to lock", a11y_sticky_sw),
+        a11y_tile("Slow Keys", "A key counts only once it's held for the key delay", a11y_slow_sw),
+        a11y_tile("Bounce Keys", "Ignore the same key pressed again within the key delay", a11y_bounce_sw),
+        a11y_choice("Key Delay", a11y_delay_seg),
+    });
 
     // ── Wallpaper ──────────────────────────────────────────────────────────
     // Shows the current/selected path (filled by the file picker). Also a
@@ -351,6 +500,7 @@ int main() {
     // Passphrase entry for secured networks (hidden until user taps a secured SSID).
     auto passphrase_input = std::make_shared<TextInputWidget>("");
     passphrase_input->setPlaceholder("Passphrase");
+    passphrase_input->setFixedSize(380.0f, 36.0f);
     auto selected_ssid   = std::make_shared<std::string>();
     auto connect_btn     = std::make_shared<ButtonWidget>("Connect",
         [selected_ssid, passphrase_input]() {
@@ -364,8 +514,10 @@ int main() {
                 {reinterpret_cast<const uint8_t*>(&req), sizeof(req)},
                 [](const XBusMessage&) {});
         });
+    connect_btn->setPadding(12);
     auto passphrase_row = std::make_shared<FlexRow>(
-        std::vector<std::shared_ptr<Widget>>{passphrase_input, connect_btn});
+        std::vector<std::shared_ptr<Widget>>{passphrase_input, std::make_shared<Spacer>(8, 1), connect_btn});
+    passphrase_row->setCrossAxisAlignment(CrossAxisAlignment::Center);
 
     auto scan_btn = std::make_shared<ButtonWidget>("Scan", [network_list_col,
             passphrase_row, passphrase_input, selected_ssid]() {
@@ -380,6 +532,7 @@ int main() {
             [](const XBusMessage&) {});
     });
 
+    scan_btn->setPadding(12);
     auto tile_networks = std::make_shared<ListTileWidget>();
     tile_networks
         ->setTitle(std::make_shared<TextWidget>("Networks", 15.0f))
@@ -446,6 +599,7 @@ int main() {
     // Also accepts drag-and-drop of a .conf file from the Files app.
     auto vpn_import_input = std::make_shared<TextInputWidget>("");
     vpn_import_input->setPlaceholder("Path to .conf  (or drag & drop)");
+    vpn_import_input->setFixedSize(380.0f, 36.0f);
 
     auto vpn_import_btn = std::make_shared<ButtonWidget>("Import",
         [vpn_import_input]() {
@@ -468,7 +622,9 @@ int main() {
         });
 
     auto vpn_import_row = std::make_shared<FlexRow>(
-        std::vector<std::shared_ptr<Widget>>{vpn_import_input, vpn_import_btn});
+        std::vector<std::shared_ptr<Widget>>{vpn_import_input, std::make_shared<Spacer>(8, 1), vpn_import_btn});
+    vpn_import_row->setCrossAxisAlignment(CrossAxisAlignment::Center);
+    vpn_import_btn->setPadding(12);
 
     auto tile_vpn_import = std::make_shared<ListTileWidget>();
     tile_vpn_import
@@ -508,6 +664,7 @@ int main() {
             [](const XBusMessage&) {});
     });
 
+    bt_scan_btn->setPadding(12);
     auto tile_bt_scan = std::make_shared<ListTileWidget>();
     tile_bt_scan
         ->setTitle(std::make_shared<TextWidget>("Devices", 15.0f))
@@ -520,7 +677,7 @@ int main() {
     auto tile_update = std::make_shared<ListTileWidget>();
     tile_update
         ->setTitle(std::make_shared<TextWidget>("Software Update", 15.0f))
-        .setSubtitle(std::make_shared<TextWidget>("FreeBSD-X 15.0", 12.0f))
+        .setSubtitle(std::make_shared<TextWidget>("FreeBSD-X 1.0", 12.0f))
         .setOnTap([]() {
             if (!g_xbus) return;
             g_xbus->Call("com.freebsdx.Update", 0x01, {}, [](const XBusMessage&) {
@@ -540,7 +697,7 @@ int main() {
     auto tile_about = std::make_shared<ListTileWidget>();
     tile_about
         ->setTitle(std::make_shared<TextWidget>("About This Device", 15.0f))
-        .setSubtitle(std::make_shared<TextWidget>("FreeBSD 15.0-RELEASE  •  xkit 1.0", 12.0f));
+        .setSubtitle(std::make_shared<TextWidget>(os_release() + "  •  xkit 1.0", 12.0f));
 
     auto s_system = section("SYSTEM", {tile_update, tile_analytics, tile_about});
 
@@ -594,16 +751,7 @@ int main() {
 
     // Lid close action
     auto lid_group = RadioGroupController::create();
-    auto lid_row = std::make_shared<FlexRow>(std::vector<std::shared_ptr<Widget>>{
-        std::make_shared<RadioButtonWidget>(lid_group, 0),
-        std::make_shared<TextWidget>("Nothing  ", 13.0f),
-        std::make_shared<RadioButtonWidget>(lid_group, 1),
-        std::make_shared<TextWidget>("Sleep  ", 13.0f),
-        std::make_shared<RadioButtonWidget>(lid_group, 2),
-        std::make_shared<TextWidget>("Hibernate  ", 13.0f),
-        std::make_shared<RadioButtonWidget>(lid_group, 3),
-        std::make_shared<TextWidget>("Shut Down", 13.0f),
-    });
+    auto lid_row = radio_row(lid_group, {"Nothing", "Sleep", "Hibernate", "Shut Down"});
     lid_group->select(1); // default: Sleep
     lid_group->subscribe([](int idx) {
         if (!g_xbus) return;
@@ -635,6 +783,7 @@ int main() {
         g_xbus->Call("com.freebsdx.System",
             static_cast<uint32_t>(SystemOpcode::Shutdown), {}, [](const XBusMessage&) {});
     });
+    for (const auto& b : {btn_sleep, btn_restart, btn_shutdown}) b->setPadding(12);
     auto power_buttons = std::make_shared<FlexRow>(std::vector<std::shared_ptr<Widget>>{
         btn_sleep, std::make_shared<Spacer>(8, 1),
         btn_restart, std::make_shared<Spacer>(8, 1),
@@ -650,16 +799,7 @@ int main() {
     cpu_freq_label->setColor(Color{0.55f, 0.55f, 0.6f, 1.0f});
 
     auto profile_group = RadioGroupController::create();
-    auto profile_row = std::make_shared<FlexRow>(std::vector<std::shared_ptr<Widget>>{
-        std::make_shared<RadioButtonWidget>(profile_group, 0),
-        std::make_shared<TextWidget>("Performance  ", 13.0f),
-        std::make_shared<RadioButtonWidget>(profile_group, 1),
-        std::make_shared<TextWidget>("Balanced  ", 13.0f),
-        std::make_shared<RadioButtonWidget>(profile_group, 2),
-        std::make_shared<TextWidget>("Power-Saver  ", 13.0f),
-        std::make_shared<RadioButtonWidget>(profile_group, 3),
-        std::make_shared<TextWidget>("Emergency", 13.0f),
-    });
+    auto profile_row = radio_row(profile_group, {"Performance", "Balanced", "Power-Saver", "Emergency"});
     profile_group->select(1); // default: Balanced
     profile_group->subscribe([](int idx) {
         if (!g_xbus || idx < 0 || idx > 3) return;
@@ -693,20 +833,7 @@ int main() {
     // ── Lock Screen ────────────────────────────────────────────────────────────
     auto lock_group = RadioGroupController::create();
     static const uint32_t kLockSeconds[] = {0, 1*60, 5*60, 10*60, 30*60, 60*60};
-    auto lock_row = std::make_shared<FlexRow>(std::vector<std::shared_ptr<Widget>>{
-        std::make_shared<RadioButtonWidget>(lock_group, 0),
-        std::make_shared<TextWidget>("Never  ", 13.0f),
-        std::make_shared<RadioButtonWidget>(lock_group, 1),
-        std::make_shared<TextWidget>("1 m  ", 13.0f),
-        std::make_shared<RadioButtonWidget>(lock_group, 2),
-        std::make_shared<TextWidget>("5 m  ", 13.0f),
-        std::make_shared<RadioButtonWidget>(lock_group, 3),
-        std::make_shared<TextWidget>("10 m  ", 13.0f),
-        std::make_shared<RadioButtonWidget>(lock_group, 4),
-        std::make_shared<TextWidget>("30 m  ", 13.0f),
-        std::make_shared<RadioButtonWidget>(lock_group, 5),
-        std::make_shared<TextWidget>("1 hr", 13.0f),
-    });
+    auto lock_row = radio_row(lock_group, {"Never", "1 m", "5 m", "10 m", "30 m", "1 hr"});
     lock_group->select(3); // default: 10 min
     // What the compositor has, so one choice doesn't undo another.
     auto lock_policy = std::make_shared<ScreenLockPolicy>();
@@ -726,12 +853,7 @@ int main() {
         send_lock();
     });
     auto lock_bg_group = RadioGroupController::create();
-    auto lock_bg_row = std::make_shared<FlexRow>(std::vector<std::shared_ptr<Widget>>{
-        std::make_shared<RadioButtonWidget>(lock_bg_group, 0),
-        std::make_shared<TextWidget>("Wallpaper  ", 13.0f),
-        std::make_shared<RadioButtonWidget>(lock_bg_group, 1),
-        std::make_shared<TextWidget>("Matrix Rain", 13.0f),
-    });
+    auto lock_bg_row = radio_row(lock_bg_group, {"Wallpaper", "Matrix Rain"});
     lock_bg_group->select(0);
     lock_bg_group->subscribe([lock_policy, send_lock](int idx) {
         const uint32_t bg = idx == 1 ? 2u : 1u;
@@ -746,18 +868,7 @@ int main() {
 
     auto off_group = RadioGroupController::create();
     static const uint32_t kOffSeconds[] = {0, 2*60, 5*60, 10*60, 30*60};
-    auto off_row = std::make_shared<FlexRow>(std::vector<std::shared_ptr<Widget>>{
-        std::make_shared<RadioButtonWidget>(off_group, 0),
-        std::make_shared<TextWidget>("Never  ", 13.0f),
-        std::make_shared<RadioButtonWidget>(off_group, 1),
-        std::make_shared<TextWidget>("2 m  ", 13.0f),
-        std::make_shared<RadioButtonWidget>(off_group, 2),
-        std::make_shared<TextWidget>("5 m  ", 13.0f),
-        std::make_shared<RadioButtonWidget>(off_group, 3),
-        std::make_shared<TextWidget>("10 m  ", 13.0f),
-        std::make_shared<RadioButtonWidget>(off_group, 4),
-        std::make_shared<TextWidget>("30 m", 13.0f),
-    });
+    auto off_row = radio_row(off_group, {"Never", "2 m", "5 m", "10 m", "30 m"});
     off_group->select(3);
     off_group->subscribe([](int idx) {
         if (!g_xbus) return;
@@ -783,6 +894,7 @@ int main() {
             g_xbus->Call("com.freebsdx.Lock",
                 static_cast<uint32_t>(LockOpcode::Lock), {}, nullptr);
         });
+    btn_lock_now->setPadding(12);
     auto tile_lock_now = std::make_shared<ListTileWidget>();
     tile_lock_now->setSubtitle(btn_lock_now);
 
@@ -805,8 +917,8 @@ int main() {
             .setTrailing(rdp_sw);
 
     auto rdp_pw_input = std::make_shared<TextInputWidget>("");
-    rdp_pw_input->setPlaceholder("VNC password (leave blank for none)");
-    rdp_pw_input->setFixedSize(220.0f, 36.0f);
+    rdp_pw_input->setPlaceholder("New password, or blank for none");
+    rdp_pw_input->setFixedSize(380.0f, 36.0f);   // the hint fits at the largest text size too
     auto rdp_pw_btn = std::make_shared<ButtonWidget>(
         std::make_shared<TextWidget>("Set", 13.0f),
         [rdp_pw_input]() {
@@ -821,6 +933,8 @@ int main() {
         });
     auto rdp_pw_row = std::make_shared<FlexRow>(std::vector<std::shared_ptr<Widget>>{
         rdp_pw_input, std::make_shared<Spacer>(8, 1), rdp_pw_btn});
+    rdp_pw_row->setCrossAxisAlignment(CrossAxisAlignment::Center);
+    rdp_pw_btn->setPadding(12);
     auto tile_rdp_pw = std::make_shared<ListTileWidget>();
     tile_rdp_pw->setTitle(std::make_shared<TextWidget>("VNC Password", 15.0f))
                .setSubtitle(rdp_pw_row);
@@ -842,6 +956,8 @@ int main() {
         title_bar,
         std::make_shared<Spacer>(1, 12),
         s_appearance,
+        std::make_shared<Spacer>(1, 8),
+        s_accessibility,
         std::make_shared<Spacer>(1, 8),
         s_wallpaper,
         std::make_shared<Spacer>(1, 8),
@@ -883,9 +999,31 @@ int main() {
          volume_slider, mute_sw, sink_col, sink_label, stream_col,
          lock_group, lock_policy, lock_bg_group, off_group, rdp_sw, rdp_status_w,
          profile_group, cpu_freq_label, seats_label,
-         wallpaper_path_input, wallpaper_fit, wp_chooser_req, dev_capture_sw](XBusClient& xbus) {
+         wallpaper_path_input, wallpaper_fit, wp_chooser_req, dev_capture_sw,
+         a11y_show, a11y_text_seg, scale_seg](XBusClient& xbus) {
             g_xbus = &xbus;
             XApplication::setTitle("Settings");
+
+            // ── Display scale: as it is ───────────────────────────────────────
+            g_xbus->Call("com.freebsdx.Display",
+                static_cast<uint32_t>(DisplayOpcode::QueryOutputs), {},
+                [scale_seg](const XBusMessage& m) { show_scale(*scale_seg, m); });
+
+            // ── Accessibility: as it's set ────────────────────────────────────
+            g_xbus->Call("com.freebsdx.A11yPanel",
+                static_cast<uint32_t>(AccessibilityPanelOpcode::GetSettings), {},
+                [a11y_show](const XBusMessage& m) {
+                    AccessibilitySettings st{};
+                    std::memcpy(&st, m.payload_, sizeof(st));
+                    a11y_show(st);
+                });
+            g_xbus->Call("com.freebsdx.A11ySettings",
+                static_cast<uint32_t>(AccessibilitySettingsOpcode::GetSettings), {},
+                [a11y_text_seg](const XBusMessage& m) {
+                    AccessibilityQuickSettings st{};
+                    std::memcpy(&st, m.payload_, sizeof(st));
+                    a11y_text_seg->setSelected(static_cast<int>(std::min(st.font_size_preset_, 3u)));
+                });
 
             // ── Developer access: as it's set ─────────────────────────────────
             {
@@ -1015,9 +1153,32 @@ int main() {
                                   profile_group, cpu_freq_label,
                                   rdp_sw, rdp_status_w,
                                   wallpaper_path_input, wallpaper_fit,
-                                  wp_chooser_req](const XBusMessage& bcast) {
+                                  wp_chooser_req, a11y_show,
+                                  a11y_text_seg, scale_seg](const XBusMessage& bcast) {
                 std::string svc(bcast.service_name_);
                 uint32_t op = bcast.opcode_;
+
+                if (svc == "com.freebsdx.Display" &&
+                        op == static_cast<uint32_t>(DisplayOpcode::OutputChanged)) {
+                    show_scale(*scale_seg, bcast);
+                    return;
+                }
+
+                // ── Accessibility, changed here or in the shell ───────────────
+                if (svc == "com.freebsdx.A11yPanel" &&
+                        op == static_cast<uint32_t>(AccessibilityPanelOpcode::SettingsChanged)) {
+                    AccessibilitySettings st{};
+                    std::memcpy(&st, bcast.payload_, sizeof(st));
+                    a11y_show(st);
+                    return;
+                }
+                if (svc == "com.freebsdx.A11ySettings" &&
+                        op == static_cast<uint32_t>(AccessibilitySettingsOpcode::SettingsChanged)) {
+                    AccessibilityQuickSettings st{};
+                    std::memcpy(&st, bcast.payload_, sizeof(st));
+                    a11y_text_seg->setSelected(static_cast<int>(std::min(st.font_size_preset_, 3u)));
+                    return;
+                }
 
                 // ── Wallpaper file picker result ──────────────────────────────
                 // Apply the chosen image with the currently-selected fit mode.
