@@ -544,6 +544,21 @@ int main() {
 
     auto s_system = section("SYSTEM", {tile_update, tile_analytics, tile_about});
 
+    // ── Developer access ───────────────────────────────────────────────────
+    // fbx-screenshot, a command that captures the screen for whoever works in a
+    // terminal (or a coding agent there): off until turned on here, as USB
+    // debugging is on a phone. Each capture is announced; the lock screen and the
+    // login screen are never captured (the compositor's dev_capture.h).
+    auto dev_capture_sw = std::make_shared<SwitchWidget>(false, [](bool v) {
+        cfg_set("developer.screen_capture", v ? "1" : "0");
+    });
+    auto tile_dev_capture = std::make_shared<ListTileWidget>();
+    tile_dev_capture
+        ->setTitle(std::make_shared<TextWidget>("Screen Capture from the Terminal", 15.0f))
+        .setSubtitle(std::make_shared<TextWidget>("fbx-screenshot may save what's on the screen. Each capture is shown.", 12.0f))
+        .setTrailing(dev_capture_sw);
+    auto s_developer = section("DEVELOPER ACCESS", {tile_dev_capture});
+
     // ── Power ──────────────────────────────────────────────────────────────
     // Battery status — label updated from GetPowerState on connect.
     auto battery_label = std::make_shared<TextWidget>("Battery: —", 12.0f);
@@ -852,6 +867,8 @@ int main() {
         s_rdp,
         std::make_shared<Spacer>(1, 8),
         s_system,
+        std::make_shared<Spacer>(1, 8),
+        s_developer,
         std::make_shared<Spacer>(1, 24),
     });
     content->setPadding(20);
@@ -866,9 +883,20 @@ int main() {
          volume_slider, mute_sw, sink_col, sink_label, stream_col,
          lock_group, lock_policy, lock_bg_group, off_group, rdp_sw, rdp_status_w,
          profile_group, cpu_freq_label, seats_label,
-         wallpaper_path_input, wallpaper_fit, wp_chooser_req](XBusClient& xbus) {
+         wallpaper_path_input, wallpaper_fit, wp_chooser_req, dev_capture_sw](XBusClient& xbus) {
             g_xbus = &xbus;
             XApplication::setTitle("Settings");
+
+            // ── Developer access: as it's set ─────────────────────────────────
+            {
+                char key[256]{};
+                std::strncpy(key, "developer.screen_capture", sizeof(key) - 1);
+                g_xbus->Call("com.freebsdx.Configuration", 0x01,
+                    {reinterpret_cast<const uint8_t*>(key), sizeof(key)},
+                    [dev_capture_sw](const XBusMessage& m) {
+                        dev_capture_sw->setValue(std::strncmp(reinterpret_cast<const char*>(m.payload_), "1", 2) == 0);
+                    });
+            }
 
             // ── Wallpaper: restore path + fit mode from server ────────────────
             g_xbus->Call("com.freebsdx.Wallpaper",
