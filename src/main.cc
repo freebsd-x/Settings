@@ -4,6 +4,9 @@
 #include "shared/protocol.h"
 #include <sys/utsname.h>
 #include <algorithm>
+#include <chrono>
+#include <map>
+#include <thread>
 #include <cstdlib>
 #include <memory>
 #include <cstring>
@@ -125,7 +128,9 @@ static void askFolder(uint32_t index, std::function<void(const MediaFolderEntry&
                  });
 }
 
-int main() {
+int main(int argc, char** argv) {
+    std::string open;                                   // --open <what>: from a notification or the search
+    for (int i = 1; i + 1 < argc; ++i) if (std::strcmp(argv[i], "--open") == 0) open = argv[i + 1];
     // ── Appearance ─────────────────────────────────────────────────────────
     auto dark_sw = std::make_shared<SwitchWidget>(false, [](bool v) {
         theme_set(v, g_accent_idx);
@@ -1076,6 +1081,23 @@ int main() {
     content->setPadding(20);
 
     auto root = std::make_shared<ScrollViewWidget>(content);
+
+    // A section the search window or a notification asks for ("sound").
+    const std::map<std::string, std::shared_ptr<Widget>> sections{
+        {"appearance", s_appearance}, {"accessibility", s_accessibility}, {"wallpaper", s_wallpaper}, {"display", s_display},
+        {"sound", s_sound}, {"network", s_network}, {"vpn", s_vpn}, {"bluetooth", s_bluetooth}, {"power", s_power},
+        {"profiles", s_power_profiles}, {"seats", s_seats}, {"lock", s_lock}, {"remote", s_rdp}, {"system", s_system}, {"developer", s_developer}};
+    const auto go_to = [sections](const std::string& name) {
+        if (const auto it = sections.find(name); it != sections.end()) (void)XApplication::scrollTo(it->second);
+    };
+    XApplication::setOnOpen(go_to);
+    // (Once the page is there to be scrolled, with its lists filled in.)
+    if (!open.empty()) std::thread([go_to, open] {
+        for (const int ms : {250, 1200}) {
+            std::this_thread::sleep_for(std::chrono::milliseconds(ms));
+            XApplication::post([go_to, open] { go_to(open); });
+        }
+    }).detach();
 
     return XApplication::Run(root, "/tmp/freebsdx.sock", true, false,
         [dark_sw, accent_seg, battery_label, sleep_stepper, lid_group, nightshift_sw,
