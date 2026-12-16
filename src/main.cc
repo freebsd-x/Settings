@@ -695,7 +695,36 @@ int main() {
         ->setTitle(std::make_shared<TextWidget>("About This Device", 15.0f))
         .setSubtitle(std::make_shared<TextWidget>(os_release() + "  •  xkit 1.0", 12.0f));
 
-    auto s_system = section("SYSTEM", {tile_update, tile_about});
+    // What the apps remember (their zoom, volume, recent colours, where their windows
+    // were). It asks first; the note then says it's done.
+    auto reset_row = std::make_shared<FlexColumn>();
+    auto reset_note = std::make_shared<TextWidget>(
+        "Puts back every app's own settings, window size and place. Your files, notes and contacts stay.", 12.0f);
+    auto reset_btn = std::make_shared<ButtonWidget>("Reset App Settings", [reset_row, reset_note]() {
+        reset_row->clearChildren();
+        auto go = std::make_shared<ButtonWidget>("Reset Them", [reset_row, reset_note]() {
+            reset_row->clearChildren();
+            if (!g_xbus) return;
+            g_xbus->Call("com.freebsdx.AppSettings", static_cast<uint32_t>(AppSettingsOpcode::ResetAll), {},
+                [reset_note](const XBusMessage&) {
+                    reset_note->setText("Done. Each app starts afresh the next time you open it.");
+                });
+        });
+        auto no = std::make_shared<ButtonWidget>("Cancel", [reset_row]() { reset_row->clearChildren(); });
+        for (const auto& b : {go, no}) b->setPadding(12);
+        reset_row->addChild(std::make_shared<Spacer>(1, 10));
+        reset_row->addChild(std::make_shared<TextWidget>("Reset what every app remembers? This can't be undone.", 13.0f));
+        reset_row->addChild(std::make_shared<Spacer>(1, 6));
+        reset_row->addChild(std::make_shared<FlexRow>(std::vector<std::shared_ptr<Widget>>{
+            go, std::make_shared<Spacer>(8, 1), no}));
+    });
+    reset_btn->setPadding(12);
+    auto tile_reset = std::make_shared<ListTileWidget>();
+    tile_reset->setTitle(std::make_shared<TextWidget>("App Settings", 15.0f))
+        .setSubtitle(std::make_shared<FlexColumn>(std::vector<std::shared_ptr<Widget>>{
+            reset_note, std::make_shared<Spacer>(1, 8), reset_btn, reset_row}));
+
+    auto s_system = section("SYSTEM", {tile_update, tile_reset, tile_about});
 
     // ── Developer access ───────────────────────────────────────────────────
     // fbx-screenshot, a command that captures the screen for whoever works in a
