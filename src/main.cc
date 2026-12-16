@@ -354,12 +354,16 @@ int main() {
         .setSubtitle(brightness_slider);
 
     auto nightshift_sw = std::make_shared<SwitchWidget>(false, [](bool v) {
-        cfg_set("display.nightshift", v ? "1" : "0");
+        if (!g_xbus) return;
+        NightLightEnableRequest req{};
+        req.enabled_ = v ? 1u : 0u;
+        g_xbus->Call("com.freebsdx.NightLight", static_cast<uint32_t>(NightLightOpcode::SetEnabled),
+                     {reinterpret_cast<const uint8_t*>(&req), sizeof(req)}, nullptr);
     });
     auto tile_nightshift = std::make_shared<ListTileWidget>();
     tile_nightshift
         ->setTitle(std::make_shared<TextWidget>("Night Shift", 15.0f))
-        .setSubtitle(std::make_shared<TextWidget>("Reduce blue light after sunset", 12.0f))
+        .setSubtitle(std::make_shared<TextWidget>("Warmer colors, easier on the eyes at night", 12.0f))
         .setTrailing(nightshift_sw);
 
     // HiDPI scale selector
@@ -601,8 +605,9 @@ int main() {
     vpn_import_input->setPlaceholder("Path to .conf  (or drag & drop)");
     vpn_import_input->setFixedSize(380.0f, 36.0f);
 
+    auto vpn_import_note = std::make_shared<TextWidget>("", 12.0f);
     auto vpn_import_btn = std::make_shared<ButtonWidget>("Import",
-        [vpn_import_input]() {
+        [vpn_import_input, vpn_import_note]() {
             if (!g_xbus) return;
             VpnImportRequest req{};
             std::strncpy(req.path_, vpn_import_input->text().c_str(),
@@ -610,14 +615,13 @@ int main() {
             g_xbus->Call("com.freebsdx.VPN",
                 static_cast<uint32_t>(VpnOpcode::ImportConfig),
                 {reinterpret_cast<const uint8_t*>(&req), sizeof(req)},
-                [vpn_import_input](const XBusMessage& resp) {
-                    VpnStatus st{};
+                [vpn_import_input, vpn_import_note](const XBusMessage& resp) {
+                    VpnImportResult st{};
                     std::memcpy(&st, resp.payload_, sizeof(st));
-                    if (st.connected_ == 0xFFFFFFFFu)
-                        vpn_import_input->setText("Import failed");
-                    else
-                        vpn_import_input->setText(
-                            std::string("Imported: ") + st.interface_);
+                    st.message_[sizeof(st.message_) - 1] = st.interface_[sizeof(st.interface_) - 1] = '\0';
+                    vpn_import_note->setText(st.failed_ ? std::string(st.message_)
+                                                        : std::string("Added as ") + st.interface_ + ".");
+                    if (!st.failed_) vpn_import_input->setText("");
                 });
         });
 
@@ -629,7 +633,8 @@ int main() {
     auto tile_vpn_import = std::make_shared<ListTileWidget>();
     tile_vpn_import
         ->setTitle(std::make_shared<TextWidget>("Import Config", 15.0f))
-        .setSubtitle(vpn_import_row);
+        .setSubtitle(std::make_shared<FlexColumn>(std::vector<std::shared_ptr<Widget>>{
+            vpn_import_row, std::make_shared<Spacer>(1, 6), vpn_import_note}));
 
     auto s_vpn = section("VPN", {tile_vpn, tile_vpn_import});
 
@@ -685,21 +690,12 @@ int main() {
             });
         });
 
-    auto analytics_sw = std::make_shared<SwitchWidget>(true, [](bool v) {
-        cfg_set("system.analytics", v ? "1" : "0");
-    });
-    auto tile_analytics = std::make_shared<ListTileWidget>();
-    tile_analytics
-        ->setTitle(std::make_shared<TextWidget>("Send Diagnostics", 15.0f))
-        .setSubtitle(std::make_shared<TextWidget>("Help improve FreeBSD-X", 12.0f))
-        .setTrailing(analytics_sw);
-
     auto tile_about = std::make_shared<ListTileWidget>();
     tile_about
         ->setTitle(std::make_shared<TextWidget>("About This Device", 15.0f))
         .setSubtitle(std::make_shared<TextWidget>(os_release() + "  •  xkit 1.0", 12.0f));
 
-    auto s_system = section("SYSTEM", {tile_update, tile_analytics, tile_about});
+    auto s_system = section("SYSTEM", {tile_update, tile_about});
 
     // ── Developer access ───────────────────────────────────────────────────
     // fbx-screenshot, a command that captures the screen for whoever works in a
@@ -725,10 +721,10 @@ int main() {
         .setSubtitle(battery_label);
 
     // Sleep timeout — Never / 5 m / 15 m / 30 m / 1 hr, as a compact stepper
-    // (index 0..4; default 15 m). The formatter shows the label; onChanged maps
+    // (index 0..4; default Never). The formatter shows the label; onChanged maps
     // the index to the backend's seconds value.
     static const char* kSleepLabels[] = {"Never", "5 m", "15 m", "30 m", "1 hr"};
-    auto sleep_stepper = std::make_shared<StepperWidget>(2, 0, 4, 1, [](float v) {
+    auto sleep_stepper = std::make_shared<StepperWidget>(0, 0, 4, 1, [](float v) {
         if (!g_xbus) return;
         int idx = static_cast<int>(v);
         static const uint32_t kSeconds[] = {0, 5*60, 15*60, 30*60, 60*60};
@@ -751,12 +747,13 @@ int main() {
 
     // Lid close action
     auto lid_group = RadioGroupController::create();
-    auto lid_row = radio_row(lid_group, {"Nothing", "Sleep", "Hibernate", "Shut Down"});
-    lid_group->select(1); // default: Sleep
+    auto lid_row = radio_row(lid_group, {"Nothing", "Sleep", "Shut Down"});
+    lid_group->select(0);
+    static const PowerLidAction kLidActions[] = {PowerLidAction::DoNothing, PowerLidAction::Suspend, PowerLidAction::Shutdown};
     lid_group->subscribe([](int idx) {
-        if (!g_xbus) return;
+        if (!g_xbus || idx < 0 || idx > 2) return;
         PowerLidPolicyRequest req{};
-        req.action_ = static_cast<uint32_t>(idx);
+        req.action_ = static_cast<uint32_t>(kLidActions[idx]);
         g_xbus->Call("com.freebsdx.Power",
             static_cast<uint32_t>(PowerOpcode::SetLidPolicy),
             {reinterpret_cast<const uint8_t*>(&req), sizeof(req)},
@@ -1008,7 +1005,7 @@ int main() {
     auto root = std::make_shared<ScrollViewWidget>(content);
 
     return XApplication::Run(root, "/tmp/freebsdx.sock", true, false,
-        [dark_sw, accent_seg, battery_label, sleep_stepper, lid_group,
+        [dark_sw, accent_seg, battery_label, sleep_stepper, lid_group, nightshift_sw,
          brightness_slider, bt_sw, bt_device_col,
          wifi_status_label, wifi_sw, rebuild_network_list,
          vpn_status_label, vpn_sw, vpn_import_input,
@@ -1170,9 +1167,16 @@ int main() {
                                   rdp_sw, rdp_status_w,
                                   wallpaper_path_input, wallpaper_fit,
                                   wp_chooser_req, a11y_show,
-                                  a11y_text_seg, scale_seg](const XBusMessage& bcast) {
+                                  a11y_text_seg, scale_seg, nightshift_sw](const XBusMessage& bcast) {
                 std::string svc(bcast.service_name_);
                 uint32_t op = bcast.opcode_;
+
+                if (svc == "com.freebsdx.NightLight" && op == static_cast<uint32_t>(NightLightOpcode::StateChanged)) {
+                    NightLightState st{};
+                    std::memcpy(&st, bcast.payload_, sizeof(st));
+                    nightshift_sw->setValue(st.enabled_ != 0);
+                    return;
+                }
 
                 if (svc == "com.freebsdx.Display" &&
                         op == static_cast<uint32_t>(DisplayOpcode::OutputChanged)) {
@@ -1419,6 +1423,14 @@ int main() {
                     battery_label->setText(txt);
                 });
 
+            g_xbus->Call("com.freebsdx.NightLight",
+                static_cast<uint32_t>(NightLightOpcode::GetState), {},
+                [nightshift_sw](const XBusMessage& resp) {
+                    NightLightState st{};
+                    std::memcpy(&st, resp.payload_, sizeof(st));
+                    nightshift_sw->setValue(st.enabled_ != 0);
+                });
+
             g_xbus->Call("com.freebsdx.Power",
                 static_cast<uint32_t>(PowerOpcode::GetSleepTimeout),
                 {},
@@ -1436,7 +1448,8 @@ int main() {
                 [lid_group](const XBusMessage& resp) {
                     PowerLidPolicyRequest r{};
                     std::memcpy(&r, resp.payload_, sizeof(r));
-                    lid_group->select(static_cast<int>(r.action_));
+                    for (int i = 0; i < 3; ++i)
+                        if (r.action_ == static_cast<uint32_t>(kLidActions[i])) lid_group->select(i);
                 });
 
             // Fetch current power profile and CPU freq
