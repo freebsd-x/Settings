@@ -748,7 +748,7 @@ int main() {
         askFolder(0, [folder_col, none](const MediaFolderEntry& e) {
             none->setVisibility(false);
             const std::string app = e.app_;
-            const std::string name = app == "musicplayer" ? "Music Player" : app == "videoplayer" ? "Video Player" : app;
+            const std::string name = app == "musicplayer" ? "Music Player" : app == "videoplayer" ? "Video Player" : app == "imageviewer" ? "Image Viewer" : app;
             auto text = std::make_shared<TextWidget>(name + " may read " + e.folder_, 13.0f);
             auto stop = std::make_shared<ButtonWidget>("Take Back", [app]() {
                 if (!g_xbus) return;
