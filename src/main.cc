@@ -110,6 +110,21 @@ static std::shared_ptr<Widget> section(
 
 // ─── main ───────────────────────────────────────────────────────────────────
 
+// The folders given to players, one after the other.
+static std::function<void()> g_load_folders;
+static void askFolder(uint32_t index, std::function<void(const MediaFolderEntry&)> each) {
+    if (!g_xbus) return;
+    g_xbus->Call("com.freebsdx.MediaFolder", static_cast<uint32_t>(MediaFolderOpcode::List),
+                 {reinterpret_cast<const uint8_t*>(&index), sizeof(index)}, [index, each](const XBusMessage& m) {
+                     MediaFolderEntry e{};
+                     std::memcpy(&e, m.payload_, sizeof(e));
+                     e.app_[sizeof(e.app_) - 1] = e.folder_[sizeof(e.folder_) - 1] = '\0';
+                     if (index >= e.count_ || !e.app_[0]) return;
+                     each(e);
+                     askFolder(index + 1, each);
+                 });
+}
+
 int main() {
     // ── Appearance ─────────────────────────────────────────────────────────
     auto dark_sw = std::make_shared<SwitchWidget>(false, [](bool v) {
@@ -724,7 +739,36 @@ int main() {
         .setSubtitle(std::make_shared<FlexColumn>(std::vector<std::shared_ptr<Widget>>{
             reset_note, std::make_shared<Spacer>(1, 8), reset_btn, reset_row}));
 
-    auto s_system = section("SYSTEM", {tile_update, tile_reset, tile_about});
+    // The folders the players may read: which, and taking them back.
+    auto folder_col = std::make_shared<FlexColumn>();
+    g_load_folders = [folder_col]() {
+        folder_col->clearChildren();
+        auto none = std::make_shared<TextWidget>("No app has one.", 12.0f);
+        folder_col->addChild(none);
+        askFolder(0, [folder_col, none](const MediaFolderEntry& e) {
+            none->setVisibility(false);
+            const std::string app = e.app_;
+            const std::string name = app == "musicplayer" ? "Music Player" : app == "videoplayer" ? "Video Player" : app;
+            auto text = std::make_shared<TextWidget>(name + " may read " + e.folder_, 13.0f);
+            auto stop = std::make_shared<ButtonWidget>("Take Back", [app]() {
+                if (!g_xbus) return;
+                MediaFolderEntry r{};
+                std::strncpy(r.app_, app.c_str(), sizeof(r.app_) - 1);
+                g_xbus->Call("com.freebsdx.MediaFolder", static_cast<uint32_t>(MediaFolderOpcode::Revoke),
+                             {reinterpret_cast<const uint8_t*>(&r), sizeof(r)}, [](const XBusMessage&) { if (g_load_folders) g_load_folders(); });
+            });
+            stop->setPadding(10);
+            stop->setAccessibilityLabel("Take the folder back from " + name);
+            folder_col->addChild(std::make_shared<Spacer>(1, 8));
+            folder_col->addChild(text);
+            folder_col->addChild(std::make_shared<Spacer>(1, 4));
+            folder_col->addChild(stop);
+        });
+    };
+    auto tile_folders = std::make_shared<ListTileWidget>();
+    tile_folders->setTitle(std::make_shared<TextWidget>("Folders Apps May Read", 15.0f)).setSubtitle(folder_col);
+
+    auto s_system = section("SYSTEM", {tile_update, tile_folders, tile_reset, tile_about});
 
     // ── Developer access ───────────────────────────────────────────────────
     // fbx-screenshot, a command that captures the screen for whoever works in a
@@ -1045,6 +1089,7 @@ int main() {
          a11y_show, a11y_text_seg, scale_seg](XBusClient& xbus) {
             g_xbus = &xbus;
             XApplication::setTitle("Settings");
+            if (g_load_folders) g_load_folders();
 
             // ── Display scale: as it is ───────────────────────────────────────
             g_xbus->Call("com.freebsdx.Display",
