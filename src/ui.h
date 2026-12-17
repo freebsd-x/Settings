@@ -1,0 +1,81 @@
+#pragma once
+// What every page of Settings is made of.
+#include "xkit/widget.h"
+#include "xkit/xbus_client.h"
+#include <cstring>
+#include <functional>
+#include <memory>
+#include <string>
+#include <type_traits>
+#include <vector>
+
+namespace settings {
+
+using fbx::shared::XBusMessage;
+using namespace fbx::xkit;
+using W = std::shared_ptr<Widget>;
+using Widgets = std::vector<W>;
+
+// One thing to set. `id`: what it's opened by ("timezone"; shared/settings_index.h).
+struct Row { std::string id; W widget; };
+struct Section { std::string title; std::vector<Row> rows; };
+struct Page { std::string id, icon, title; std::vector<Section> sections; };
+
+inline std::shared_ptr<TextWidget> text(const std::string& s, float size = 13.0f) { return std::make_shared<TextWidget>(s, size); }
+inline std::shared_ptr<Spacer> space(float w, float h) { return std::make_shared<Spacer>(w, h); }
+
+// A title, what it does, and its switch or button at the right.
+inline std::shared_ptr<ListTileWidget> tile(const std::string& title, const std::string& what, W at_right = nullptr) {
+    auto t = std::make_shared<ListTileWidget>();
+    t->setTitle(text(title, 15.0f));
+    if (!what.empty()) t->setSubtitle(text(what, 12.0f));
+    if (at_right) {
+        if (at_right->accessibilityLabel().empty()) at_right->setAccessibilityLabel(title);
+        t->setTrailing(std::move(at_right));
+    }
+    return t;
+}
+// A title, and what's wider than a switch under it.
+inline std::shared_ptr<ListTileWidget> choice(const std::string& title, W under) {
+    auto t = std::make_shared<ListTileWidget>();
+    t->setTitle(text(title, 15.0f)).setSubtitle(std::move(under));
+    return t;
+}
+inline std::shared_ptr<FlexColumn> column(Widgets w, float gap = 6) {
+    auto c = std::make_shared<FlexColumn>(std::move(w));
+    c->setGap(gap);
+    return c;
+}
+inline std::shared_ptr<FlexRow> line(Widgets w, float gap = 8) {
+    auto r = std::make_shared<FlexRow>(std::move(w));
+    r->setGap(gap);
+    r->setCrossAxisAlignment(CrossAxisAlignment::Center);
+    return r;
+}
+
+template <typename T>
+T as(const XBusMessage& m) {
+    static_assert(std::is_trivially_copyable_v<T> && sizeof(T) <= sizeof(m.payload_));
+    T t{};
+    std::memcpy(&t, m.payload_, sizeof(t));
+    return t;
+}
+template <size_t N>
+std::string str(const char (&c)[N]) { return std::string(c, ::strnlen(c, N)); }
+template <size_t N>
+void put(char (&c)[N], const std::string& s) { std::memset(c, 0, N); std::memcpy(c, s.data(), std::min(s.size(), N - 1)); }
+
+// Asks a service ("Pointer"), or tells it something. Nothing, before there's a connection.
+extern XBusClient* g_bus;
+using Answer = std::function<void(const XBusMessage&)>;
+template <typename Op, typename T = uint32_t>
+void call(const char* service, Op op, const T& what = {}, Answer then = nullptr) {
+    if (!g_bus) return;
+    g_bus->Call(std::string("com.freebsdx.") + service, static_cast<uint32_t>(op), {reinterpret_cast<const uint8_t*>(&what), sizeof(what)}, std::move(then));
+}
+template <typename Op>
+bool is(const XBusMessage& m, const char* service, Op op) {
+    return m.opcode_ == static_cast<uint32_t>(op) && str(m.service_name_) == std::string("com.freebsdx.") + service;
+}
+
+}  // namespace settings

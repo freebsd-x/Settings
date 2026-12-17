@@ -1,6 +1,8 @@
 #include "xkit/widget.h"
 #include "xkit/application.h"
 #include "xkit/xbus_client.h"
+#include "frame.h"
+#include "moved.h"
 #include "shared/protocol.h"
 #include <sys/utsname.h>
 #include <algorithm>
@@ -16,6 +18,7 @@ using namespace fbx::xkit;
 using namespace fbx::shared;
 
 static XBusClient* g_xbus     = nullptr;
+XBusClient* settings::g_bus   = nullptr;
 static bool        g_dark_mode = false;
 static int         g_accent_idx = 0;
 
@@ -76,39 +79,18 @@ static std::string os_release() {
     return std::string(u.sysname) + " " + u.release;
 }
 
+// What the primary output can do (the pages' to know).
+static std::function<void(const DisplayOutputInfo&)> g_screen;
+
 // The primary output's scale, from the list of outputs (its reply, or the
 // broadcast of a change). One that isn't offered here (3×) selects none.
 static void show_scale(SegmentedControlWidget& seg, const XBusMessage& m) {
     DisplayOutputList list{};
     std::memcpy(&list, m.payload_, sizeof(list));
     if (list.count_ == 0) return;
+    if (g_screen) g_screen(list.outputs_[0]);
     const float sc = list.outputs_[0].scale_;
     seg.setSelected(sc == 1.0f ? 0 : sc == 1.5f ? 1 : sc == 2.0f ? 2 : -1);
-}
-
-// Build a section card: the bold title row is a collapsible disclosure header
-// (ExpanderWidget) that toggles the list of preference tiles below it. Expanded
-// by default, so the page reads the same on open but any section can be folded
-// away. Wrapped in CardWidget.
-static std::shared_ptr<Widget> section(
-    const std::string& title,
-    std::vector<std::shared_ptr<Widget>> rows)
-{
-    auto header = std::make_shared<TextWidget>(title, 13.0f);
-    header->setColor({0.55f, 0.55f, 0.6f, 1.0f});
-    header->setPadding(4);
-
-    std::vector<std::shared_ptr<Widget>> col;
-    col.reserve(rows.size() * 2);
-    for (size_t i = 0; i < rows.size(); ++i) {
-        col.push_back(rows[i]);
-        if (i + 1 < rows.size())
-            col.push_back(std::make_shared<DividerWidget>(0.5f));
-    }
-    auto content = std::make_shared<FlexColumn>(std::move(col));
-
-    auto expander = std::make_shared<ExpanderWidget>(header, content, /*expanded=*/true);
-    return std::make_shared<CardWidget>(expander);
 }
 
 // ─── main ───────────────────────────────────────────────────────────────────
@@ -151,7 +133,6 @@ int main(int argc, char** argv) {
         ->setTitle(std::make_shared<TextWidget>("Accent Colour", 15.0f))
         .setSubtitle(accent_seg);
 
-    auto s_appearance = section("APPEARANCE", {tile_dark, tile_accent});
 
     // ── Accessibility ──────────────────────────────────────────────────────
     // One setting each, shared with the shell's panels; the compositor applies
@@ -253,19 +234,19 @@ int main(int argc, char** argv) {
         t->setTitle(std::make_shared<TextWidget>(title, 15.0f)).setSubtitle(std::move(seg));
         return t;
     };
-    auto s_accessibility = section("ACCESSIBILITY", {
-        a11y_tile("High Contrast", "Dark areas turn black and light text turns white", a11y_contrast_sw),
-        a11y_choice("Text Size", a11y_text_seg),
-        a11y_choice("Cursor Size", a11y_cursor_seg),
-        a11y_tile("Magnifier", "Zoom the screen in around the pointer", a11y_magnifier_sw),
-        a11y_choice("Magnifier Zoom", a11y_zoom_seg),
-        a11y_tile("Reduce Motion", "Windows and scrolling move at once, without sliding", a11y_motion_sw),
-        a11y_tile("Screen Reader", "Speak the control that has the keyboard", a11y_reader_sw),
-        a11y_tile("Sticky Keys", "Tap Ctrl, Shift, Alt or Super, then the other key; tap twice to lock", a11y_sticky_sw),
-        a11y_tile("Slow Keys", "A key counts only once it's held for the key delay", a11y_slow_sw),
-        a11y_tile("Bounce Keys", "Ignore the same key pressed again within the key delay", a11y_bounce_sw),
-        a11y_choice("Key Delay", a11y_delay_seg),
-    });
+    const std::vector<settings::Row> accessibility{
+        {"contrast", a11y_tile("High Contrast", "Dark areas turn black and light text turns white", a11y_contrast_sw)},
+        {"textsize", a11y_choice("Text Size", a11y_text_seg)},
+        {"cursorsize", a11y_choice("Cursor Size", a11y_cursor_seg)},
+        {"magnifier", a11y_tile("Magnifier", "Zoom the screen in around the pointer", a11y_magnifier_sw)},
+        {"", a11y_choice("Magnifier Zoom", a11y_zoom_seg)},
+        {"motion", a11y_tile("Reduce Motion", "Windows and scrolling move at once, without sliding", a11y_motion_sw)},
+        {"reader", a11y_tile("Screen Reader", "Speak the control that has the keyboard", a11y_reader_sw)},
+        {"stickykeys", a11y_tile("Sticky Keys", "Tap Ctrl, Shift, Alt or Super, then the other key; tap twice to lock", a11y_sticky_sw)},
+        {"", a11y_tile("Slow Keys", "A key counts only once it's held for the key delay", a11y_slow_sw)},
+        {"", a11y_tile("Bounce Keys", "Ignore the same key pressed again within the key delay", a11y_bounce_sw)},
+        {"", a11y_choice("Key Delay", a11y_delay_seg)},
+    };
 
     // ── Wallpaper ──────────────────────────────────────────────────────────
     // Shows the current/selected path (filled by the file picker). Also a
@@ -353,8 +334,6 @@ int main(int argc, char** argv) {
         ->setTitle(std::make_shared<TextWidget>("Wallpaper", 15.0f))
         .setSubtitle(wallpaper_path_input);
 
-    auto s_wallpaper = section("WALLPAPER",
-        {tile_wallpaper, wallpaper_fit, wallpaper_btn_row});
 
     // ── Display ────────────────────────────────────────────────────────────
     auto brightness_slider = std::make_shared<SliderWidget>(0.75f, 0.0f, 1.0f,
@@ -445,7 +424,6 @@ int main(int argc, char** argv) {
             "High Dynamic Range — HDR10, 10-bit wide-gamut (BT.2020)", 12.0f))
         .setTrailing(hdr_sw);
 
-    auto s_display = section("DISPLAY", {tile_brightness, tile_nightshift, tile_scale, tile_vrr, tile_hdr});
 
     // ── Sound ──────────────────────────────────────────────────────────────
     auto volume_slider = std::make_shared<SliderWidget>(0.8f, 0.0f, 1.0f,
@@ -499,7 +477,6 @@ int main(int argc, char** argv) {
         ->setTitle(std::make_shared<TextWidget>("App Volumes", 15.0f))
         .setSubtitle(stream_col);
 
-    auto s_sound = section("SOUND", {tile_volume, tile_mute, tile_output, tile_streams});
 
     // ── Network ────────────────────────────────────────────────────────────
     // Status label — updated from GetStatus on connect and NetworkChanged broadcasts.
@@ -599,7 +576,6 @@ int main(int argc, char** argv) {
         }
     };
 
-    auto s_network = section("NETWORK", {tile_wifi, tile_networks});
 
     // ── VPN ────────────────────────────────────────────────────────────────
     auto vpn_status_label = std::make_shared<TextWidget>("Not connected", 12.0f);
@@ -656,7 +632,6 @@ int main(int argc, char** argv) {
         .setSubtitle(std::make_shared<FlexColumn>(std::vector<std::shared_ptr<Widget>>{
             vpn_import_row, std::make_shared<Spacer>(1, 6), vpn_import_note}));
 
-    auto s_vpn = section("VPN", {tile_vpn, tile_vpn_import});
 
     // ── Bluetooth ──────────────────────────────────────────────────────────
     auto bt_sw = std::make_shared<SwitchWidget>(false, [](bool v) {
@@ -696,24 +671,12 @@ int main(int argc, char** argv) {
         .setSubtitle(bt_device_col)
         .setTrailing(bt_scan_btn);
 
-    auto s_bluetooth = section("BLUETOOTH", {tile_bt, tile_bt_scan});
 
     // ── System ─────────────────────────────────────────────────────────────
-    auto tile_update = std::make_shared<ListTileWidget>();
-    tile_update
-        ->setTitle(std::make_shared<TextWidget>("Software Update", 15.0f))
-        .setSubtitle(std::make_shared<TextWidget>("FreeBSD-X 1.0", 12.0f))
-        .setOnTap([]() {
-            if (!g_xbus) return;
-            g_xbus->Call("com.freebsdx.Update", 0x01, {}, [](const XBusMessage&) {
-                std::cout << "[Settings] Update check triggered.\n";
-            });
-        });
-
     auto tile_about = std::make_shared<ListTileWidget>();
     tile_about
         ->setTitle(std::make_shared<TextWidget>("About This Device", 15.0f))
-        .setSubtitle(std::make_shared<TextWidget>(os_release() + "  •  xkit 1.0", 12.0f));
+        .setSubtitle(std::make_shared<TextWidget>("FreeBSD-X 1.0 on " + os_release(), 12.0f));
 
     // What the apps remember (their zoom, volume, recent colours, where their windows
     // were). It asks first; the note then says it's done.
@@ -773,7 +736,6 @@ int main(int argc, char** argv) {
     auto tile_folders = std::make_shared<ListTileWidget>();
     tile_folders->setTitle(std::make_shared<TextWidget>("Folders Apps May Read", 15.0f)).setSubtitle(folder_col);
 
-    auto s_system = section("SYSTEM", {tile_update, tile_folders, tile_reset, tile_about});
 
     // ── Developer access ───────────────────────────────────────────────────
     // fbx-screenshot, a command that captures the screen for whoever works in a
@@ -788,7 +750,15 @@ int main(int argc, char** argv) {
         ->setTitle(std::make_shared<TextWidget>("Screen Capture from the Terminal", 15.0f))
         .setSubtitle(std::make_shared<TextWidget>("fbx-screenshot may save what's on the screen. Each capture is shown.", 12.0f))
         .setTrailing(dev_capture_sw);
-    auto s_developer = section("DEVELOPER ACCESS", {tile_dev_capture});
+    // ── USB sticks and cards ───────────────────────────────────────────────
+    auto sticks_sw = std::make_shared<SwitchWidget>(false, [](bool on) { cfg_set("sticks.open", on ? "1" : "0"); });
+    sticks_sw->setAccessibilityLabel("Open USB sticks and cards when they're plugged in");
+    auto tile_sticks = std::make_shared<ListTileWidget>();
+    tile_sticks
+        ->setTitle(std::make_shared<TextWidget>("Open them when they're plugged in", 15.0f))
+        .setSubtitle(std::make_shared<TextWidget>("Off: you're asked each time. Nothing on one ever starts by itself.", 12.0f))
+        .setTrailing(sticks_sw);
+
 
     // ── Power ──────────────────────────────────────────────────────────────
     // Battery status — label updated from GetPowerState on connect.
@@ -883,7 +853,6 @@ int main(int argc, char** argv) {
     tile_power_btns->setSubtitle(std::make_shared<FlexColumn>(
         std::vector<std::shared_ptr<Widget>>{power_buttons, power_ask}));
 
-    auto s_power = section("POWER", {tile_battery, tile_sleep, tile_lid, tile_power_btns});
 
     // ── Power Profiles ─────────────────────────────────────────────────────────
     auto cpu_freq_label = std::make_shared<TextWidget>("CPU: — MHz", 12.0f);
@@ -910,7 +879,6 @@ int main(int argc, char** argv) {
     auto tile_cpu_freq = std::make_shared<ListTileWidget>();
     tile_cpu_freq->setSubtitle(cpu_freq_label);
 
-    auto s_power_profiles = section("POWER PROFILES", {tile_profile, tile_cpu_freq});
 
     // ── Seats ──────────────────────────────────────────────────────────────────
     auto seats_label = std::make_shared<TextWidget>("Loading seat information…", 12.0f);
@@ -919,7 +887,6 @@ int main(int argc, char** argv) {
     auto tile_seats_info = std::make_shared<ListTileWidget>();
     tile_seats_info->setSubtitle(seats_label);
 
-    auto s_seats = section("SEATS", {tile_seats_info});
 
     // ── Lock Screen ────────────────────────────────────────────────────────────
     auto lock_group = RadioGroupController::create();
@@ -989,115 +956,54 @@ int main(int argc, char** argv) {
     auto tile_lock_now = std::make_shared<ListTileWidget>();
     tile_lock_now->setSubtitle(btn_lock_now);
 
-    auto s_lock = section("LOCK SCREEN", {tile_lock_timeout, tile_screen_off, tile_lock_bg, tile_lock_now});
 
     // ── Remote Desktop ─────────────────────────────────────────────────────
-    auto rdp_sw = std::make_shared<SwitchWidget>(false);
-    rdp_sw->setOnChanged([](bool on) {
-        if (!g_xbus) return;
-        if (on)
-            g_xbus->Call("com.freebsdx.RemoteDesktop",
-                static_cast<uint32_t>(RemoteDesktopOpcode::Enable), {}, nullptr);
-        else
-            g_xbus->Call("com.freebsdx.RemoteDesktop",
-                static_cast<uint32_t>(RemoteDesktopOpcode::Disable), {}, nullptr);
-    });
-    auto tile_rdp = std::make_shared<ListTileWidget>();
-    tile_rdp->setTitle(std::make_shared<TextWidget>("Enable Remote Desktop (VNC)", 15.0f))
-            .setSubtitle(std::make_shared<TextWidget>("Allow VNC clients on port 5900", 12.0f))
-            .setTrailing(rdp_sw);
-
-    auto rdp_pw_input = std::make_shared<TextInputWidget>("");
-    rdp_pw_input->setPlaceholder("New password, or blank for none");
-    rdp_pw_input->setFixedSize(380.0f, 36.0f);   // the hint fits at the largest text size too
-    auto rdp_pw_btn = std::make_shared<ButtonWidget>(
-        std::make_shared<TextWidget>("Set", 13.0f),
-        [rdp_pw_input]() {
-            if (!g_xbus) return;
-            RemoteDesktopPasswordRequest req{};
-            std::strncpy(req.password_, rdp_pw_input->text().c_str(),
-                         sizeof(req.password_) - 1);
-            g_xbus->Call("com.freebsdx.RemoteDesktop",
-                static_cast<uint32_t>(RemoteDesktopOpcode::SetPassword),
-                {reinterpret_cast<const uint8_t*>(&req), sizeof(req)},
-                nullptr);
-        });
-    auto rdp_pw_row = std::make_shared<FlexRow>(std::vector<std::shared_ptr<Widget>>{
-        rdp_pw_input, std::make_shared<Spacer>(8, 1), rdp_pw_btn});
-    rdp_pw_row->setCrossAxisAlignment(CrossAxisAlignment::Center);
-    rdp_pw_btn->setPadding(12);
-    auto tile_rdp_pw = std::make_shared<ListTileWidget>();
-    tile_rdp_pw->setTitle(std::make_shared<TextWidget>("VNC Password", 15.0f))
-               .setSubtitle(rdp_pw_row);
-
     auto rdp_status_w = std::make_shared<TextWidget>("VNC server off", 13.0f);
     rdp_status_w->setColor(Color{0.47f, 0.47f, 0.47f, 1.0f});   // reads on the card in both themes
     auto tile_rdp_status = std::make_shared<ListTileWidget>();
-    tile_rdp_status->setSubtitle(rdp_status_w);
+    tile_rdp_status->setTitle(std::make_shared<TextWidget>("Remote Desktop (VNC)", 15.0f))
+        .setSubtitle(std::make_shared<FlexColumn>(std::vector<std::shared_ptr<Widget>>{
+            rdp_status_w, std::make_shared<Spacer>(1, 6),
+            std::make_shared<TextWidget>("It's turned on and off, and given its password, in Quick Settings (🔊 on the taskbar).", 12.0f)}));
 
-    auto s_rdp = section("REMOTE DESKTOP", {tile_rdp, tile_rdp_pw, tile_rdp_status});
 
-    // ── Root layout ────────────────────────────────────────────────────────
-    auto title_bar = std::make_shared<TextWidget>("Settings", 28.0f);
-    title_bar->setPadding(8);
-    // No colour of its own: it sits on the window background, which follows
-    // the theme, and xkit keeps unstyled text readable on it.
-
-    auto content = std::make_shared<FlexColumn>(std::vector<std::shared_ptr<Widget>>{
-        title_bar,
-        std::make_shared<Spacer>(1, 12),
-        s_appearance,
-        std::make_shared<Spacer>(1, 8),
-        s_accessibility,
-        std::make_shared<Spacer>(1, 8),
-        s_wallpaper,
-        std::make_shared<Spacer>(1, 8),
-        s_display,
-        std::make_shared<Spacer>(1, 8),
-        s_sound,
-        std::make_shared<Spacer>(1, 8),
-        s_network,
-        std::make_shared<Spacer>(1, 8),
-        s_vpn,
-        std::make_shared<Spacer>(1, 8),
-        s_bluetooth,
-        std::make_shared<Spacer>(1, 8),
-        s_power,
-        std::make_shared<Spacer>(1, 8),
-        s_power_profiles,
-        std::make_shared<Spacer>(1, 8),
-        s_seats,
-        std::make_shared<Spacer>(1, 8),
-        s_lock,
-        std::make_shared<Spacer>(1, 8),
-        std::make_shared<Spacer>(1, 8),
-        s_rdp,
-        std::make_shared<Spacer>(1, 8),
-        s_system,
-        std::make_shared<Spacer>(1, 8),
-        s_developer,
-        std::make_shared<Spacer>(1, 24),
-    });
-    content->setPadding(20);
-
-    auto root = std::make_shared<ScrollViewWidget>(content);
-
-    // A section the search window or a notification asks for ("sound").
-    const std::map<std::string, std::shared_ptr<Widget>> sections{
-        {"appearance", s_appearance}, {"accessibility", s_accessibility}, {"wallpaper", s_wallpaper}, {"display", s_display},
-        {"sound", s_sound}, {"network", s_network}, {"vpn", s_vpn}, {"bluetooth", s_bluetooth}, {"power", s_power},
-        {"profiles", s_power_profiles}, {"seats", s_seats}, {"lock", s_lock}, {"remote", s_rdp}, {"system", s_system}, {"developer", s_developer}};
-    const auto go_to = [sections](const std::string& name) {
-        if (const auto it = sections.find(name); it != sections.end()) (void)XApplication::scrollTo(it->second);
+    // ── The pages ──────────────────────────────────────────────────────────
+    static settings::Moved moved;
+    const auto and_then = [](std::vector<settings::Section> a, std::vector<settings::Section> b) {
+        a.insert(a.end(), b.begin(), b.end());
+        return a;
     };
-    XApplication::setOnOpen(go_to);
-    // (Once the page is there to be scrolled, with its lists filled in.)
-    if (!open.empty()) std::thread([go_to, open] {
-        for (const int ms : {250, 1200}) {
-            std::this_thread::sleep_for(std::chrono::milliseconds(ms));
-            XApplication::post([go_to, open] { go_to(open); });
-        }
-    }).detach();
+    static settings::Frame frame({
+        {"network", "🖧", "Network", {{"Wi-Fi", {{"wifi", tile_wifi}, {"", tile_networks}}}, {"VPN", {{"vpn", tile_vpn}, {"", tile_vpn_import}}}}},
+        {"bluetooth", "🎧", "Bluetooth", {{"", {{"", tile_bt}, {"", tile_bt_scan}}}}},
+        {"display", "🖥", "Display", {{"", {{"brightness", tile_brightness}, {"nightshift", tile_nightshift}, {"scale", tile_scale}, {"vrr", tile_vrr}, {"hdr", tile_hdr}}}}},
+        {"appearance", "◐", "Appearance", {{"Colours", {{"darkmode", tile_dark}, {"accent", tile_accent}}},
+                                            {"Wallpaper", {{"wallpaper", tile_wallpaper}, {"", wallpaper_fit}, {"", wallpaper_btn_row}}}}},
+        {"sound", "🔊", "Sound", {{"", {{"volume", tile_volume}, {"", tile_mute}, {"output", tile_output}, {"", tile_streams}}}}},
+        {"notifications", "🕭", "Notifications", moved.notifications()},
+        {"power", "⚡", "Power", {{"", {{"battery", tile_battery}, {"sleep", tile_sleep}, {"lid", tile_lid}, {"leave", tile_power_btns}}},
+                                  {"Speed", {{"profiles", tile_profile}, {"", tile_cpu_freq}}}}},
+        {"lock", "🔒", "Lock Screen", {{"", {{"locktime", tile_lock_timeout}, {"screenoff", tile_screen_off}, {"lockbackground", tile_lock_bg}, {"", tile_lock_now}}}}},
+        moved.mouse(),
+        moved.keyboard(),
+        moved.time(),
+        {"apps", "▦", "Apps", and_then(moved.apps(), {{"", {{"reset", tile_reset}}}})},
+        {"permissions", "🛡", "App Permissions", and_then(moved.permissions(), {{"Files and Screen", {{"folders", tile_folders}, {"developer", tile_dev_capture}}}})},
+        {"storage", "🖴", "Storage", {moved.storage(), {"USB Sticks and Cards", {{"sticks", tile_sticks}}}}},
+        {"accessibility", "♿", "Accessibility", {{"", accessibility}}},
+        {"remote", "🖵", "Remote Desktop", {{"", {{"", tile_rdp_status}}}}},
+        {"system", "ℹ", "System", {{"", {{"", tile_about}, {"seats", tile_seats_info}}}}},
+    });
+    auto root = frame.build();
+    g_screen = [vrr_sw, hdr_sw](const DisplayOutputInfo& o) {
+        frame.hide("vrr", !o.vrr_capable_);
+        frame.hide("hdr", !o.hdr_capable_);
+        vrr_sw->setValue(o.vrr_enabled_ != 0);
+        hdr_sw->setValue(o.hdr_enabled_ != 0);
+    };
+    frame.hide("vrr", true);                            // (until it's known)
+    frame.hide("hdr", true);
+    XApplication::setOnOpen([](const std::string& what) { frame.open(what); });
 
     return XApplication::Run(root, "/tmp/freebsdx.sock", true, false,
         [dark_sw, accent_seg, battery_label, sleep_stepper, lid_group, nightshift_sw,
@@ -1105,12 +1011,14 @@ int main(int argc, char** argv) {
          wifi_status_label, wifi_sw, rebuild_network_list,
          vpn_status_label, vpn_sw, vpn_import_input,
          volume_slider, mute_sw, sink_col, sink_label, stream_col,
-         lock_group, lock_policy, lock_bg_group, off_group, rdp_sw, rdp_status_w,
+         lock_group, lock_policy, lock_bg_group, off_group, rdp_status_w,
          profile_group, cpu_freq_label, seats_label,
-         wallpaper_path_input, wallpaper_fit, wp_chooser_req, dev_capture_sw,
-         a11y_show, a11y_text_seg, scale_seg](XBusClient& xbus) {
-            g_xbus = &xbus;
+         wallpaper_path_input, wallpaper_fit, wp_chooser_req, dev_capture_sw, sticks_sw,
+         a11y_show, a11y_text_seg, scale_seg, open](XBusClient& xbus) {
+            g_xbus = settings::g_bus = &xbus;
             XApplication::setTitle("Settings");
+            moved.start(frame);
+            frame.open(open);
             if (g_load_folders) g_load_folders();
 
             // ── Display scale: as it is ───────────────────────────────────────
@@ -1143,6 +1051,15 @@ int main(int argc, char** argv) {
                     [dev_capture_sw](const XBusMessage& m) {
                         dev_capture_sw->setValue(std::strncmp(reinterpret_cast<const char*>(m.payload_), "1", 2) == 0);
                     });
+            }
+
+            // ── USB sticks: as it's set ───────────────────────────────────────
+            {
+                char key[256]{};
+                std::strncpy(key, "sticks.open", sizeof(key) - 1);
+                g_xbus->Call("com.freebsdx.Configuration", 0x01, {reinterpret_cast<const uint8_t*>(key), sizeof(key)}, [sticks_sw](const XBusMessage& m) {
+                    sticks_sw->setValue(std::strncmp(reinterpret_cast<const char*>(m.payload_), "1", 2) == 0);
+                });
             }
 
             // ── Wallpaper: restore path + fit mode from server ────────────────
@@ -1260,10 +1177,11 @@ int main(int argc, char** argv) {
                                   vpn_status_label, vpn_sw,
                                   wifi_status_label, wifi_sw, rebuild_network_list,
                                   profile_group, cpu_freq_label,
-                                  rdp_sw, rdp_status_w,
+                                  rdp_status_w,
                                   wallpaper_path_input, wallpaper_fit,
                                   wp_chooser_req, a11y_show,
                                   a11y_text_seg, scale_seg, nightshift_sw](const XBusMessage& bcast) {
+                moved.heard(bcast);
                 std::string svc(bcast.service_name_);
                 uint32_t op = bcast.opcode_;
 
@@ -1347,6 +1265,7 @@ int main(int argc, char** argv) {
                     NetworkStatus st{};
                     std::memcpy(&st, bcast.payload_, sizeof(st));
                     wifi_sw->setValue(st.is_connected_ != 0);
+                    wifi_sw->setDisabled(!st.is_connected_);    // (connecting is choosing a network)
                     if (st.is_connected_) {
                         std::string lbl = std::string(st.current_ssid_)
                                         + "  " + std::string(st.ip_address_);
@@ -1379,7 +1298,6 @@ int main(int argc, char** argv) {
                         op == static_cast<uint32_t>(RemoteDesktopOpcode::StatusChanged)) {
                     RemoteDesktopStatus st{};
                     std::memcpy(&st, bcast.payload_, sizeof(st));
-                    rdp_sw->setValue(st.running_ != 0);
                     if (st.running_) {
                         std::string lbl = "VNC on port " +
                             std::to_string(st.port_) + " — " +
@@ -1430,6 +1348,7 @@ int main(int argc, char** argv) {
                     NetworkStatus st{};
                     std::memcpy(&st, resp.payload_, sizeof(st));
                     wifi_sw->setValue(st.is_connected_ != 0);
+                    wifi_sw->setDisabled(!st.is_connected_);    // (connecting is choosing a network)
                     if (st.is_connected_) {
                         std::string lbl = std::string(st.current_ssid_)
                                         + "  " + std::string(st.ip_address_);
@@ -1447,17 +1366,19 @@ int main(int argc, char** argv) {
                     BluetoothState st{};
                     std::memcpy(&st, resp.payload_, sizeof(st));
                     bt_sw->setValue(st.enabled_ != 0);
+                    frame.hide("bluetooth", !st.present_);
                 });
 
             // Load page 0 of known devices (and recurse for further pages)
-            std::function<void(uint32_t)> load_bt_page =
-                [bt_device_col, &load_bt_page](uint32_t page) {
+            // (Kept: its answers come after this has ended.)
+            static std::function<void(uint32_t)> load_bt_page;
+            load_bt_page = [bt_device_col](uint32_t page) {
                 if (!g_xbus) return;
                 uint32_t pg = page;
                 g_xbus->Call("com.freebsdx.Bluetooth",
                     static_cast<uint32_t>(BluetoothOpcode::ListDevices),
                     {reinterpret_cast<const uint8_t*>(&pg), sizeof(pg)},
-                    [bt_device_col, &load_bt_page, page](const XBusMessage& resp) {
+                    [bt_device_col, page](const XBusMessage& resp) {
                         BluetoothDevicePage pg_resp{};
                         std::memcpy(&pg_resp, resp.payload_, sizeof(pg_resp));
                         for (uint32_t i = 0; i < pg_resp.count_; ++i) {
@@ -1482,6 +1403,7 @@ int main(int argc, char** argv) {
                     std::memcpy(&bs, resp.payload_, sizeof(bs));
                     brightness_slider->setValue(
                         static_cast<float>(bs.level_) / 100.0f);
+                    frame.hide("brightness", bs.none_ != 0);
                 });
 
             // Fetch persisted theme state and initialise controls to match.
@@ -1506,6 +1428,7 @@ int main(int argc, char** argv) {
                     PowerState ps{};
                     std::memcpy(&ps, resp.payload_, sizeof(ps));
                     std::string txt;
+                    for (const char* row : {"battery", "lid"}) frame.hide(row, ps.battery_state_ == 3);   // (a desktop computer)
                     if (ps.battery_state_ == 3) {
                         txt = "No battery";
                     } else {
@@ -1571,6 +1494,7 @@ int main(int argc, char** argv) {
                 [seats_label](const XBusMessage& resp) {
                     SeatPage sp{};
                     std::memcpy(&sp, resp.payload_, sizeof(sp));
+                    frame.hide("seats", sp.total_ < 2);           // (one is everyone's)
                     if (sp.valid_) {
                         std::string txt = std::string(sp.name_) + ":";
                         if (sp.has_keyboard_) txt += " keyboard";
@@ -1612,10 +1536,9 @@ int main(int argc, char** argv) {
             g_xbus->Call("com.freebsdx.RemoteDesktop",
                 static_cast<uint32_t>(RemoteDesktopOpcode::GetStatus),
                 {},
-                [rdp_sw, rdp_status_w](const XBusMessage& resp) {
+                [rdp_status_w](const XBusMessage& resp) {
                     RemoteDesktopStatus st{};
                     std::memcpy(&st, resp.payload_, sizeof(st));
-                    rdp_sw->setValue(st.running_ != 0);
                     if (st.running_) {
                         std::string lbl = "VNC on port " +
                             std::to_string(st.port_) + " — " +
