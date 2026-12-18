@@ -1302,7 +1302,10 @@ int main(int argc, char** argv) {
                         wifi_status_label->setText("Not connected");
                     }
                     if (!g_xbus) return;
+                    // The last scan's results: a new scan ends with NetworkChanged
+                    // too, so asking for one here would never stop.
                     WifiScanRequest req{};
+                    req.cached_only_ = 1;
                     g_xbus->Call("com.freebsdx.Network",
                         static_cast<uint32_t>(NetworkOpcode::Scan),
                         {reinterpret_cast<const uint8_t*>(&req), sizeof(req)},
