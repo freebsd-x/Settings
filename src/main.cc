@@ -2,6 +2,9 @@
 #include "xkit/application.h"
 #include "xkit/xbus_client.h"
 #include "frame.h"
+#include "advanced.h"
+#include "accounts.h"
+#include "multitasking.h"
 #include "moved.h"
 #include "shared/protocol.h"
 #include <sys/utsname.h>
@@ -13,6 +16,7 @@
 #include <memory>
 #include <cstring>
 #include <iostream>
+#include "shared/icons.h"
 
 using namespace fbx::xkit;
 using namespace fbx::shared;
@@ -252,6 +256,7 @@ int main(int argc, char** argv) {
     // Shows the current/selected path (filled by the file picker). Also a
     // fallback: typing a path + Enter applies it directly, no picker needed.
     auto wallpaper_path_input = std::make_shared<TextInputWidget>("");
+    settings::boxed(*wallpaper_path_input);
     wallpaper_path_input->setPlaceholder("Type a path + Enter, or click Choose…");
     wallpaper_path_input->setFixedSize(300.0f, 36.0f);
 
@@ -500,6 +505,7 @@ int main(int argc, char** argv) {
 
     // Passphrase entry for secured networks (hidden until user taps a secured SSID).
     auto passphrase_input = std::make_shared<TextInputWidget>("");
+    settings::boxed(*passphrase_input);
     passphrase_input->setPlaceholder("Password (leave empty if it's saved)");
     passphrase_input->setFixedSize(380.0f, 36.0f);
     auto selected_ssid   = std::make_shared<std::string>();
@@ -554,7 +560,7 @@ int main(int argc, char** argv) {
                        (net.signal_strength_ > -80) ? 2 : 1;
             std::string bar_str(bars, '#');
             bar_str += std::string(4 - bars, '-');
-            std::string lock = net.is_secure_ ? " 🔒" : "";
+            std::string lock = net.is_secure_ ? " " ICON_LOCK : "";
             std::string label = std::string(net.ssid_) + "  " + bar_str + lock;
             auto ssid_btn = std::make_shared<ButtonWidget>(label,
                 [selected_ssid, passphrase_input, passphrase_row, net]() {
@@ -598,6 +604,7 @@ int main(int argc, char** argv) {
     // Import config: TextInput for path + Import button.
     // Also accepts drag-and-drop of a .conf file from the Files app.
     auto vpn_import_input = std::make_shared<TextInputWidget>("");
+    settings::boxed(*vpn_import_input);
     vpn_import_input->setPlaceholder("Path to .conf  (or drag & drop)");
     vpn_import_input->setFixedSize(380.0f, 36.0f);
 
@@ -677,6 +684,23 @@ int main(int argc, char** argv) {
     tile_about
         ->setTitle(std::make_shared<TextWidget>("About This Device", 15.0f))
         .setSubtitle(std::make_shared<TextWidget>("FreeBSD-X 1.0 on " + os_release(), 12.0f));
+
+    // The first-sign-in welcome (#41), whenever it's wanted again ("again": not a first
+    // sign-in, so it leaves welcome.done alone).
+    auto welcome_btn = std::make_shared<ButtonWidget>("Run the Welcome", []() {
+        if (!g_xbus) return;
+        ShellLaunchRequest r{};
+        std::strncpy(r.app_id_, "com.freebsdx.welcome", sizeof(r.app_id_) - 1);
+        std::strncpy(r.file_path_, "again", sizeof(r.file_path_) - 1);
+        g_xbus->Call("com.freebsdx.Shell", static_cast<uint32_t>(ShellOpcode::LaunchWithFile),
+                     {reinterpret_cast<const uint8_t*>(&r), sizeof(r)}, nullptr);
+    });
+    welcome_btn->setAccessibilityLabel("Run the welcome again");
+    auto tile_welcome = std::make_shared<ListTileWidget>();
+    tile_welcome
+        ->setTitle(std::make_shared<TextWidget>("Run the welcome again", 15.0f))
+        .setSubtitle(std::make_shared<TextWidget>("The first-sign-in setup: name, Wi-Fi, look, picture, privacy, taskbar", 12.0f))
+        .setTrailing(welcome_btn);
 
     // What the apps remember (their zoom, volume, recent colours, where their windows
     // were). It asks first; the note then says it's done.
@@ -957,42 +981,42 @@ int main(int argc, char** argv) {
     tile_lock_now->setSubtitle(btn_lock_now);
 
 
-    // ── Remote Desktop ─────────────────────────────────────────────────────
-    auto rdp_status_w = std::make_shared<TextWidget>("VNC server off", 13.0f);
-    rdp_status_w->setColor(Color{0.47f, 0.47f, 0.47f, 1.0f});   // reads on the card in both themes
-    auto tile_rdp_status = std::make_shared<ListTileWidget>();
-    tile_rdp_status->setTitle(std::make_shared<TextWidget>("Remote Desktop (VNC)", 15.0f))
-        .setSubtitle(std::make_shared<FlexColumn>(std::vector<std::shared_ptr<Widget>>{
-            rdp_status_w, std::make_shared<Spacer>(1, 6),
-            std::make_shared<TextWidget>("It's turned on and off, and given its password, in Quick Settings (🔊 on the taskbar).", 12.0f)}));
-
-
     // ── The pages ──────────────────────────────────────────────────────────
     static settings::Moved moved;
+    static settings::Advanced advanced;
+    static settings::Accounts accounts;
+    static settings::Multitasking multitasking;
     const auto and_then = [](std::vector<settings::Section> a, std::vector<settings::Section> b) {
         a.insert(a.end(), b.begin(), b.end());
         return a;
     };
+    const auto with = [](settings::Page p, settings::Section s) {
+        p.sections.push_back(std::move(s));
+        return p;
+    };
     static settings::Frame frame({
-        {"network", "🖧", "Network", {{"Wi-Fi", {{"wifi", tile_wifi}, {"", tile_networks}}}, {"VPN", {{"vpn", tile_vpn}, {"", tile_vpn_import}}}}},
-        {"bluetooth", "🎧", "Bluetooth", {{"", {{"", tile_bt}, {"", tile_bt_scan}}}}},
-        {"display", "🖥", "Display", {{"", {{"brightness", tile_brightness}, {"nightshift", tile_nightshift}, {"scale", tile_scale}, {"vrr", tile_vrr}, {"hdr", tile_hdr}}}}},
-        {"appearance", "◐", "Appearance", {{"Colours", {{"darkmode", tile_dark}, {"accent", tile_accent}}},
-                                            {"Wallpaper", {{"wallpaper", tile_wallpaper}, {"", wallpaper_fit}, {"", wallpaper_btn_row}}}}},
-        {"sound", "🔊", "Sound", {{"", {{"volume", tile_volume}, {"", tile_mute}, {"output", tile_output}, {"", tile_streams}}}}},
-        {"notifications", "🕭", "Notifications", moved.notifications()},
-        {"power", "⚡", "Power", {{"", {{"battery", tile_battery}, {"sleep", tile_sleep}, {"lid", tile_lid}, {"leave", tile_power_btns}}},
-                                  {"Speed", {{"profiles", tile_profile}, {"", tile_cpu_freq}}}}},
-        {"lock", "🔒", "Lock Screen", {{"", {{"locktime", tile_lock_timeout}, {"screenoff", tile_screen_off}, {"lockbackground", tile_lock_bg}, {"", tile_lock_now}}}}},
-        moved.mouse(),
-        moved.keyboard(),
+        {"network", ICON_NETWORK, "Network", and_then({{"Wi-Fi", {{"wifi", tile_wifi}, {"", tile_networks}}}, {"VPN", {{"vpn", tile_vpn}, {"", tile_vpn_import}}}}, advanced.network())},
+        {"bluetooth", ICON_HEADPHONES, "Bluetooth", {{"", {{"", tile_bt}, {"", tile_bt_scan}}}}},
+        {"display", ICON_MONITOR, "Display", {{"", {{"brightness", tile_brightness}, {"nightshift", tile_nightshift}, {"scale", tile_scale}, {"vrr", tile_vrr}, {"hdr", tile_hdr}}}, advanced.display()}},
+        {"appearance", ICON_HALF, "Appearance", {{"Colours", {{"darkmode", tile_dark}, {"accent", tile_accent}}},
+                                            {"Wallpaper", {{"wallpaper", tile_wallpaper}, {"", wallpaper_fit}, {"", wallpaper_btn_row}}}, advanced.rotation(), multitasking.taskbar()}},
+        multitasking.page(),
+        {"sound", ICON_VOLUME, "Sound", and_then({{"", {{"volume", tile_volume}, {"", tile_mute}, {"output", tile_output}, {"", tile_streams}}}}, advanced.sound())},
+        {"notifications", ICON_BELL, "Notifications", and_then(moved.notifications(), advanced.notifications())},
+        {"power", ICON_BOLT, "Power", {{"", {{"battery", tile_battery}, {"sleep", tile_sleep}, {"lid", tile_lid}, {"leave", tile_power_btns}}},
+                                  {"Speed", {{"profiles", tile_profile}, {"", tile_cpu_freq}}}, advanced.battery()}},
+        {"lock", ICON_LOCK, "Lock Screen", {{"", {{"locktime", tile_lock_timeout}, {"screenoff", tile_screen_off}, {"lockbackground", tile_lock_bg}, {"", tile_lock_now}}}}},
+        with(moved.mouse(), advanced.gestures()),
+        with(with(moved.keyboard(), advanced.replacements()), advanced.keyLight()),
         moved.time(),
-        {"apps", "▦", "Apps", and_then(moved.apps(), {{"", {{"reset", tile_reset}}}})},
-        {"permissions", "🛡", "App Permissions", and_then(moved.permissions(), {{"Files and Screen", {{"folders", tile_folders}, {"developer", tile_dev_capture}}}})},
-        {"storage", "🖴", "Storage", {moved.storage(), {"USB Sticks and Cards", {{"sticks", tile_sticks}}}}},
-        {"accessibility", "♿", "Accessibility", {{"", accessibility}}},
-        {"remote", "🖵", "Remote Desktop", {{"", {{"", tile_rdp_status}}}}},
-        {"system", "ℹ", "System", {{"", {{"", tile_about}, {"seats", tile_seats_info}}}}},
+        {"apps", ICON_APPS, "Apps", and_then(and_then(moved.apps(), advanced.apps()), {{"", {{"reset", tile_reset}}}})},
+        accounts.page(),
+        {"permissions", ICON_SHIELD, "App Permissions", and_then(and_then(moved.permissions(), {{"Files and Screen", {{"folders", tile_folders}, {"developer", tile_dev_capture}}}}), advanced.privacy())},
+        {"storage", ICON_DRIVE, "Storage", {moved.storage(), {"USB Sticks and Cards", {{"sticks", tile_sticks}}}, advanced.clearing()}},
+        {"accessibility", ICON_ACCESSIBILITY, "Accessibility", and_then({{"", accessibility}}, advanced.seeing())},
+        {"remote", ICON_REMOTE, "Remote Desktop", advanced.remote()},
+        {"system", ICON_INFO, "System", and_then({{"", {{"", tile_about}, {"welcome", tile_welcome}, {"seats", tile_seats_info}}}}, advanced.system())},
+        advanced.page(),
     });
     auto root = frame.build();
     g_screen = [vrr_sw, hdr_sw](const DisplayOutputInfo& o) {
@@ -1011,13 +1035,16 @@ int main(int argc, char** argv) {
          wifi_status_label, wifi_sw, rebuild_network_list,
          vpn_status_label, vpn_sw, vpn_import_input,
          volume_slider, mute_sw, sink_col, sink_label, stream_col,
-         lock_group, lock_policy, lock_bg_group, off_group, rdp_status_w,
+         lock_group, lock_policy, lock_bg_group, off_group,
          profile_group, cpu_freq_label, seats_label,
          wallpaper_path_input, wallpaper_fit, wp_chooser_req, dev_capture_sw, sticks_sw,
          a11y_show, a11y_text_seg, scale_seg, open](XBusClient& xbus) {
             g_xbus = settings::g_bus = &xbus;
             XApplication::setTitle("Settings");
             moved.start(frame);
+            advanced.start(frame);
+            accounts.start(frame);
+            multitasking.start();
             frame.open(open);
             if (g_load_folders) g_load_folders();
 
@@ -1148,7 +1175,7 @@ int main(int argc, char** argv) {
                     if (pg.valid_) {
                         auto btn = std::make_shared<ButtonWidget>(
                             std::string(pg.device_.name_) +
-                            (pg.device_.is_default_ ? "  ✓" : ""),
+                            (pg.device_.is_default_ ? "  " ICON_CHECK : ""),
                             [dev = pg.device_]() {
                                 if (!g_xbus) return;
                                 AudioDeviceRequest req{};
@@ -1177,11 +1204,12 @@ int main(int argc, char** argv) {
                                   vpn_status_label, vpn_sw,
                                   wifi_status_label, wifi_sw, rebuild_network_list,
                                   profile_group, cpu_freq_label,
-                                  rdp_status_w,
                                   wallpaper_path_input, wallpaper_fit,
                                   wp_chooser_req, a11y_show,
                                   a11y_text_seg, scale_seg, nightshift_sw](const XBusMessage& bcast) {
                 moved.heard(bcast);
+                advanced.heard(bcast);
+                accounts.heard(bcast);
                 std::string svc(bcast.service_name_);
                 uint32_t op = bcast.opcode_;
 
@@ -1294,19 +1322,6 @@ int main(int argc, char** argv) {
                             txt += "  (max " + std::to_string(ps.cpu_max_mhz_) + " MHz)";
                         cpu_freq_label->setText(txt);
                     }
-                } else if (svc == "com.freebsdx.RemoteDesktop" &&
-                        op == static_cast<uint32_t>(RemoteDesktopOpcode::StatusChanged)) {
-                    RemoteDesktopStatus st{};
-                    std::memcpy(&st, bcast.payload_, sizeof(st));
-                    if (st.running_) {
-                        std::string lbl = "VNC on port " +
-                            std::to_string(st.port_) + " — " +
-                            std::to_string(st.client_count_) + " client(s)";
-                        if (st.password_set_) lbl += " [password]";
-                        rdp_status_w->setText(lbl);
-                    } else {
-                        rdp_status_w->setText("VNC server off");
-                    }
                 }
             });
 
@@ -1384,7 +1399,7 @@ int main(int argc, char** argv) {
                         for (uint32_t i = 0; i < pg_resp.count_; ++i) {
                             const auto& dev = pg_resp.devices_[i];
                             std::string lbl = std::string(dev.name_) +
-                                (dev.connected_ ? "  ●" : "  ○");
+                                (dev.connected_ ? "  " ICON_DOT : "  " ICON_RING);
                             bt_device_col->addChild(
                                 std::make_shared<TextWidget>(lbl, 12.0f));
                         }
@@ -1532,23 +1547,6 @@ int main(int argc, char** argv) {
                         if (st.timeout_secs_ == kSecs[i]) off_group->select(i);
                 });
 
-            // Fetch initial Remote Desktop status
-            g_xbus->Call("com.freebsdx.RemoteDesktop",
-                static_cast<uint32_t>(RemoteDesktopOpcode::GetStatus),
-                {},
-                [rdp_status_w](const XBusMessage& resp) {
-                    RemoteDesktopStatus st{};
-                    std::memcpy(&st, resp.payload_, sizeof(st));
-                    if (st.running_) {
-                        std::string lbl = "VNC on port " +
-                            std::to_string(st.port_) + " — " +
-                            std::to_string(st.client_count_) + " client(s)";
-                        if (st.password_set_) lbl += " [password]";
-                        rdp_status_w->setText(lbl);
-                    } else {
-                        rdp_status_w->setText("VNC server off");
-                    }
-                });
 
         });
 }

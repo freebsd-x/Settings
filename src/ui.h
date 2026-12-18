@@ -1,5 +1,6 @@
 #pragma once
 // What every page of Settings is made of.
+#include "xkit/theme.h"
 #include "xkit/widget.h"
 #include "xkit/xbus_client.h"
 #include <cstring>
@@ -22,6 +23,14 @@ struct Section { std::string title; std::vector<Row> rows; };
 struct Page { std::string id, icon, title; std::vector<Section> sections; };
 
 inline std::shared_ptr<TextWidget> text(const std::string& s, float size = 13.0f) { return std::make_shared<TextWidget>(s, size); }
+// A text field on a card: a box of its own, darker (lighter) than the card it's on,
+// or it can't be seen there.
+inline void boxed(TextInputWidget& f) {
+    const bool dark = ThemeManager::getInstance().isDarkMode();
+    f.setPadding(8);
+    f.setBorderRadius(6);
+    f.setBackgroundColor(dark ? Color{0.10f, 0.10f, 0.10f, 1.0f} : Color{0.94f, 0.94f, 0.95f, 1.0f});
+}
 inline std::shared_ptr<Spacer> space(float w, float h) { return std::make_shared<Spacer>(w, h); }
 
 // A title, what it does, and its switch or button at the right.

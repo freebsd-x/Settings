@@ -6,6 +6,7 @@
 #include <format>
 #include <fstream>
 #include <iterator>
+#include "shared/icons.h"
 
 namespace settings {
 
@@ -78,7 +79,7 @@ Page Moved::mouse() {
     tap_ = std::make_shared<SwitchWidget>(true, [this, send](bool on) { pointer_.tap_to_click_ = on; send(); });
     natural_ = std::make_shared<SwitchWidget>(false, [](bool on) { call("ScrollDir", ScrollDirOpcode::SetNatural, ScrollDirRequest{on ? 1u : 0u, {}}); });
     touchpad_ = std::make_shared<SwitchWidget>(true, [](bool on) { call("Touchpad", TouchpadOpcode::SetEnabled, TouchpadRequest{on ? 1u : 0u, {}}); });
-    return {"mouse", "🖱", "Mouse & Touchpad", {
+    return {"mouse", ICON_MOUSE, "Mouse & Touchpad", {
         {"Pointer", {{"pointer", tile("Pointer Speed", "From 1, slow, to 10, fast", speed_)},
                      {"", tile("Faster when moved fast", "A quick move goes further than a slow one", accel_)}}},
         {"Scrolling", {{"scrolling", tile("Move the page with your fingers", "Off: as a mouse wheel does, the other way round", natural_)}}},
@@ -118,11 +119,12 @@ Page Moved::keyboard() {
     rate_ = std::make_shared<SegmentedControlWidget>(std::vector<std::string>{"Slow", "Normal", "Fast"}, 1,
                                                      [this, send](int i) { if (i >= 0 && i < 3) { repeat_.interval_ms_ = kRates[i]; send(); } });
     auto try_it = std::make_shared<TextInputWidget>();
+    boxed(*try_it);
     try_it->setPlaceholder("Try it here");
     try_it->setAccessibilityLabel("Try the keyboard here");
     try_it->setFixedSize(380, 36);
     shortcuts_ = listOf("One moment…");
-    return {"keyboard", "⌨", "Keyboard & Languages", {
+    return {"keyboard", ICON_KEYBOARD, "Keyboard & Languages", {
         {"Typing", {{"layout", choice("Keyboard Layout", column({text("Which letter is on which key", 12), layout_}))},
                     {"language", choice("Input Language", column({text("What the letters you type become", 12), language_}))},
                     {"", try_it}}},
@@ -183,6 +185,7 @@ Page Moved::time() {
     hour12_ = std::make_shared<SegmentedControlWidget>(std::vector<std::string>{"12 hours (3:05 PM)", "24 hours (15:05)"}, 0,
                                                        [](int i) { call("Timezone", TimezoneOpcode::SetHour12, i == 0 ? 1u : 0u); }, 160.0f);
     zone_field_ = std::make_shared<TextInputWidget>();
+    boxed(*zone_field_);
     zone_field_->setPlaceholder("Find a city");
     zone_field_->setAccessibilityLabel("Find a city");
     zone_field_->setFixedSize(380, 36);
@@ -199,7 +202,7 @@ Page Moved::time() {
     auto list = std::make_shared<ScrollViewWidget>(zone_list_);
     list->setFixedSize(380, 300);
     showZones();
-    return {"time", "🕐", "Date & Time", {
+    return {"time", ICON_CLOCK, "Date & Time", {
         {"", {{"", column({now_, zone_now_}, 4)}}},
         {"Clock", {{"hour12", choice("12 or 24 Hours", column({text("On the taskbar, the lock screen and in the notifications", 12), hour12_}))}}},
         {"Time Zone", {{"timezone", column({zone_field_, list})}}},

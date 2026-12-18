@@ -1,0 +1,446 @@
+#include "accounts.h"
+#include "shared/icons.h"
+#include "xkit/application.h"
+#include "xkit/dialog.h"
+#include "xkit/sign_in.h"
+#include <cerrno>
+#include <climits>
+#include <cstdlib>
+#include <filesystem>
+#include <fstream>
+#include <iterator>
+#include <fcntl.h>
+#include <sys/capsicum.h>
+#include <sys/stat.h>
+#include <sys/sysctl.h>
+#include <sys/types.h>
+#include <unistd.h>
+#include "xrender/image_decoder.h"
+
+namespace settings {
+
+using namespace fbx::shared;
+namespace fs = std::filesystem;
+
+namespace {
+
+constexpr const char* kService = "Accounts";
+
+std::string home() {
+    const char* h = std::getenv("HOME");
+    return h && h[0] == '/' ? h : "";
+}
+// The picture you chose, as the desktop keeps it for you (the broker takes it from there).
+std::string myPicture() { return home() + "/.config/freebsd-x/account-picture"; }
+
+// Where the sign-in screen's copies are (a made-up folder in the headless tests).
+std::string facesKept() {
+    if (const char* p = std::getenv("FBX_FACES_DIR"); p && p[0] == '/') return p;
+    return "/var/db/freebsd-x/faces";
+}
+
+// The folders pictures are read from, opened before the sandbox (read-only): in it
+// a path can't be opened, only a name in a folder kept open.
+struct Kept { std::string path; int fd = -1; };
+Kept g_kept[2];
+
+void keepFolders() {
+    static bool done = false;
+    if (done) return;
+    done = true;
+    const std::string where[2] = {home().empty() ? "" : home() + "/.config/freebsd-x", facesKept()};
+    cap_rights_t r;
+    cap_rights_init(&r, CAP_LOOKUP, CAP_READ, CAP_FSTAT, CAP_FSTATAT, CAP_SEEK, CAP_FCNTL);
+    for (int i = 0; i < 2; ++i) {
+        if (where[i].empty()) continue;
+        g_kept[i].path = where[i];            // (a folder made later is still never read by path)
+        const int fd = ::open(where[i].c_str(), O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+        if (fd < 0) continue;
+        if (cap_rights_limit(fd, &r) < 0) { ::close(fd); continue; }
+        g_kept[i].fd = fd;
+    }
+}
+
+bool inKept(const std::string& p) {
+    for (const Kept& k : g_kept)
+        if (!k.path.empty() && p.size() > k.path.size() && p.compare(0, k.path.size(), k.path) == 0 && p[k.path.size()] == '/') return true;
+    return false;
+}
+
+// A picture's bytes, from a kept folder (at most 16 MB), or "".
+std::string pictureBytes(const std::string& p) {
+    for (const Kept& k : g_kept) {
+        if (k.fd < 0 || p.size() <= k.path.size() + 1 || p.compare(0, k.path.size(), k.path) != 0 || p[k.path.size()] != '/') continue;
+        const std::string name = p.substr(k.path.size() + 1);
+        if (name.find('/') != std::string::npos || name == "..") return "";
+        const int fd = ::openat(k.fd, name.c_str(), O_RDONLY | O_CLOEXEC);
+        if (fd < 0) return "";
+        struct stat st{};
+        std::string bytes;
+        if (::fstat(fd, &st) == 0 && S_ISREG(st.st_mode) && st.st_size > 0 && st.st_size <= (16 << 20)) {
+            bytes.resize(static_cast<size_t>(st.st_size));
+            size_t got = 0;
+            while (got < bytes.size()) {
+                const ssize_t n = ::read(fd, bytes.data() + got, bytes.size() - got);
+                if (n <= 0) break;
+                got += static_cast<size_t>(n);
+            }
+            bytes.resize(got);
+        }
+        ::close(fd);
+        return bytes;
+    }
+    return "";
+}
+
+bool exists(const std::string& p) {
+    std::error_code ec;
+    return !p.empty() && fs::is_regular_file(p, ec);
+}
+
+std::shared_ptr<TextInputWidget> field(const std::string& hint, bool password, float w = 260) {
+    auto f = std::make_shared<TextInputWidget>();
+    boxed(*f);
+    f->setPlaceholder(hint);
+    f->setPasswordMode(password);
+    f->setFixedSize(w, 34);
+    f->setAccessibilityLabel(hint);
+    return f;
+}
+
+std::shared_ptr<ButtonWidget> button(const std::string& label, std::function<void()> go, float w = 0) {
+    auto b = std::make_shared<ButtonWidget>(label, std::move(go));
+    b->setFixedSize(w > 0 ? w : 24.0f + 8.0f * static_cast<float>(label.size()), 34);
+    return b;
+}
+
+// What's wrong with a full name, or "" (as the broker takes it: account_ops.h).
+std::string nameProblem(const std::string& s) {
+    if (s.empty()) return "Type a name.";
+    if (s.size() > 64) return "That name is too long.";
+    if (s.front() == ' ' || s.back() == ' ') return "A name can't begin or end with a space.";
+    for (unsigned char c : s)
+        if (c < 0x20 || c == 0x7f || c == ':' || c == ',') return "A name can't have ':' or ',' in it.";
+    return "";
+}
+std::string loginProblem(const std::string& s) {
+    if (s.empty()) return "Type a user name.";
+    if (s.size() > 16) return "A user name has at most 16 letters.";
+    if (!(s[0] >= 'a' && s[0] <= 'z') && s[0] != '_') return "A user name begins with a small letter.";
+    for (char c : s)
+        if (!(c >= 'a' && c <= 'z') && !(c >= '0' && c <= '9') && c != '_' && c != '-')
+            return "A user name has only small letters, digits, '-' and '_'.";
+    return "";
+}
+std::string passwordProblem(const std::string& a, const std::string& b) {
+    if (a.empty()) return "Type a password.";
+    if (a.size() > 127) return "That password is too long.";
+    for (unsigned char c : a) if (c < 0x20 || c == 0x7f) return "A password can't have that in it.";
+    if (a != b) return "The two passwords aren't the same.";
+    return "";
+}
+
+void say(const std::shared_ptr<TextWidget>& t, const std::string& s) {
+    t->setText(s);
+    t->setVisibility(!s.empty());
+    XApplication::requestFrame();
+}
+
+}  // namespace
+
+std::string Accounts::facesFolder() {
+    std::vector<std::string> places;
+    char self[PATH_MAX] = {};
+    size_t len = sizeof(self) - 1;
+    int mib[4] = {CTL_KERN, KERN_PROC, KERN_PROC_PATHNAME, -1};
+    if (::sysctl(mib, 4, self, &len, nullptr, 0) == 0)
+        places.push_back(fs::path(self).parent_path().string() + "/../share/freebsdx/faces");
+    places.push_back("/usr/local/share/freebsdx/faces");
+    places.push_back("core/xserver/data/faces");          // (run from the source tree)
+    places.push_back("../core/xserver/data/faces");
+    for (const auto& p : places) {
+        std::error_code ec;
+        if (fs::exists(p + "/cat.png", ec)) return fs::weakly_canonical(p, ec).string();
+    }
+    return "";
+}
+
+std::string Accounts::why(int32_t r) {
+    switch (-r) {
+    case 0:        return "";
+    case EACCES:   return "Your current password isn't right.";
+    case EPERM:    return "Only an administrator can do that.";
+    case EEXIST:   return "That user name is taken.";
+    case EBUSY:    return "You can't remove yourself.";
+    case EMLINK:   return "There would be no administrator left.";
+    case EINVAL:   return "That isn't something an account can have.";
+    case EFTYPE:   return "That isn't a PNG or JPEG picture.";
+    case ENOENT:   return "It isn't there.";
+    case ENOTCONN: return "The system's account service isn't running.";
+    case EAGAIN:   return "Busy with another change. Try again in a moment.";
+    default:       return "It couldn't be done (error " + std::to_string(-r) + ").";
+    }
+}
+
+W Accounts::pictureOf(const std::string& path, const std::string& name, float size) const {
+    if (const std::string bytes = pictureBytes(path); !bytes.empty()) {
+        if (auto d = fbx::xrender::ImageDecoder::decodeBytes(bytes); d && d->width_ > 0 && d->height_ > 0) {
+            auto img = std::make_shared<ImageWidget>(std::move(d->pixels_), d->width_, d->height_);
+            img->setFitMode(ImageFitMode::Cover);
+            img->setFixedSize(size, size);
+            img->setBorderRadius(size / 2);
+            img->setAccessibilityLabel(name + "'s picture");
+            return img;
+        }
+    } else if (!inKept(path) && exists(path)) {
+        auto img = std::make_shared<ImageWidget>(path);
+        img->setFitMode(ImageFitMode::Cover);
+        img->setFixedSize(size, size);
+        img->setBorderRadius(size / 2);
+        img->setAccessibilityLabel(name + "'s picture");
+        return img;
+    }
+    return fbx::xkit::signin::picture(name.empty() ? "?" : name, size);
+}
+
+Page Accounts::page() {
+    keepFolders();                            // (before the sandbox)
+    me_row_ = line({}, 16);
+    me_name_ = text("", 20.0f);
+    me_kind_ = text("", 13.0f);
+    picture_says_ = text("", 12.0f);
+    name_says_ = text("", 12.0f);
+    password_says_ = text("", 12.0f);
+    people_says_ = text("", 12.0f);
+    add_says_ = text("", 12.0f);
+    for (const auto& t : {picture_says_, name_says_, password_says_, people_says_, add_says_}) t->setVisibility(false);
+
+    // ── Your picture: a drawing of ours, or one of yours ──
+    Widgets drawings;
+    const std::string folder = facesFolder();
+    for (const char* d : {"cat", "cup", "flower", "mountain", "rocket", "tree"}) {
+        const std::string path = folder.empty() ? "" : folder + "/" + d + ".png";
+        if (!exists(path)) continue;
+        // Read now, before the sandbox: an image read by path when first drawn
+        // can't open the file in it, and would be blank.
+        std::ifstream in(path, std::ios::binary);
+        const std::string bytes((std::istreambuf_iterator<char>(in)), {});
+        auto img_d = fbx::xrender::ImageDecoder::decodeBytes(bytes);
+        if (!img_d || img_d->width_ == 0) continue;
+        auto img = std::make_shared<ImageWidget>(std::move(img_d->pixels_), img_d->width_, img_d->height_);
+        img->setFitMode(ImageFitMode::Cover);
+        img->setFixedSize(48, 48);
+        img->setBorderRadius(24);
+        auto tap = std::make_shared<ButtonWidget>(img, [this, path] { choose(path); });
+        tap->setPadding(2);
+        tap->setBorderRadius(26);
+        tap->setBackgroundColor(Color{0, 0, 0, 0});
+        tap->setAccessibilityLabel(std::string("Use the ") + d + " picture");
+        drawings.push_back(tap);
+    }
+    auto browse = button("Browse…", [this] {
+        if (!g_bus) return;
+        FileChooserRequest req{};
+        req.opcode_ = static_cast<uint32_t>(FileChooserOpcode::OpenFile);
+        put(req.title_, "Choose Your Picture");
+        put(req.filter_mime_, "image/*");
+        static uint32_t ids = 7000;
+        req.request_id_ = chooser_ = ++ids;
+        g_bus->Call("com.freebsdx.FileChooser", static_cast<uint32_t>(FileChooserOpcode::OpenFile),
+                    {reinterpret_cast<const uint8_t*>(&req), sizeof(req)}, nullptr);
+    });
+    browse->setAccessibilityLabel("Choose a picture of yours");
+    auto none = button("No Picture", [this] { choose(""); });
+    auto pictures = line(drawings, 10);
+
+    // ── Your name ──
+    name_ = field("Your full name", false);
+    auto save_name = button("Save", [this] {
+        const std::string n = name_->text();
+        if (const auto p = nameProblem(n); !p.empty()) { say(name_says_, p); return; }
+        AccountNameRequest r{};
+        put(r.full_name_, n);
+        call(kService, AccountsOpcode::SetName, r, [this](const XBusMessage& m) {
+            const int32_t res = as<AccountResult>(m).result_;
+            say(name_says_, res == 0 ? "Saved." : why(res));
+        });
+    }, 72);
+    save_name->setAccessibilityLabel("Save your name");
+
+    // ── Your password ──
+    current_ = field("Current password", true);
+    next_ = field("New password", true);
+    again_ = field("New password again", true);
+    change_password_ = button("Change Password", [this] { changePassword(); }, 150);
+    again_->setOnSubmit([this](const std::string&) { changePassword(); });
+
+    // ── Other people ──
+    people_rows_ = column({}, 8);
+    new_login_ = field("User name, like sam", false);
+    new_name_ = field("Full name", false);
+    new_password_ = field("Password", true);
+    new_again_ = field("Password again", true);
+    new_admin_ = std::make_shared<SwitchWidget>(false);
+    new_admin_->setAccessibilityLabel("Administrator");
+    add_ = button("Add Person", [this] { addPerson(); }, 120);
+    add_form_ = column({text("Add a person", 15.0f), new_login_, new_name_, new_password_, new_again_,
+                        line({new_admin_, text("Administrator: can add and remove people, and change the system", 12.0f)}),
+                        line({add_, add_says_})}, 8);
+    add_form_->setVisibility(false);
+
+    return {"accounts", ICON_PERSON, "Accounts", {
+        {"Your Account", {
+            {"picture", column({me_row_, text("Your picture is shown when you sign in and on the lock screen.", 12.0f),
+                                line({pictures, browse, none}, 10), picture_says_}, 10)},
+            {"name", choice("Your name", line({name_, save_name, name_says_}))},
+        }},
+        {"Password", {
+            {"password", column({current_, next_, again_, line({change_password_, password_says_})}, 8)},
+        }},
+        {"Other People", {
+            {"people", column({people_rows_, people_says_}, 8)},
+            {"addperson", add_form_},
+        }},
+    }};
+}
+
+void Accounts::start(Frame& frame) {
+    frame_ = &frame;
+    load();
+}
+
+void Accounts::load() {
+    call(kService, AccountsOpcode::Me, uint32_t{0}, [this](const XBusMessage& m) { showMe(as<AccountPerson>(m)); });
+    coming_.clear();
+    loadPeople(0);
+}
+
+void Accounts::showMe(const AccountPerson& me) {
+    me_ = me;
+    const std::string name = str(me.full_name_).empty() ? str(me.login_) : str(me.full_name_);
+    me_row_->clearChildren();
+    me_row_->addChild(pictureOf(myPicture(), name, 72));
+    me_name_->setText(name);
+    me_kind_->setText(std::string(me.admin_ ? "Administrator" : "Standard user") + " · " + str(me.login_));
+    me_row_->addChild(column({me_name_, me_kind_}, 4));
+    if (name_->text().empty()) name_->setText(str(me.full_name_));
+    add_form_->setVisibility(me.admin_ != 0);
+    // (An administrator's last news stays: what was just done is said there.)
+    static constexpr const char* kOnlyAdmin = "Only an administrator can add or remove people.";
+    if (!me.admin_) say(people_says_, kOnlyAdmin);
+    else if (people_says_->text() == kOnlyAdmin) say(people_says_, "");
+    XApplication::requestFrame();
+}
+
+void Accounts::loadPeople(uint32_t page) {
+    call(kService, AccountsOpcode::People, page, [this, page](const XBusMessage& m) {
+        const auto pg = as<AccountPage>(m);
+        if (pg.page_ != page) return;
+        for (uint32_t i = 0; i < std::min<uint32_t>(pg.count_, 2); ++i) coming_.push_back(pg.entries_[i]);
+        if (pg.has_more_ && page < 100) { loadPeople(page + 1); return; }
+        people_ = std::move(coming_);
+        coming_.clear();
+        people_rows_->clearChildren();
+        for (const auto& p : people_) {
+            const std::string login = str(p.login_), name = str(p.full_name_).empty() ? login : str(p.full_name_);
+            const std::string pic = p.me_ ? myPicture() : (p.has_picture_ ? facesKept() + "/" + login : "");
+            Widgets row{pictureOf(pic, name, 40),
+                        column({text(name + (p.me_ ? " (you)" : ""), 15.0f),
+                                text(std::string(p.admin_ ? "Administrator" : "Standard user") + " · " + login, 12.0f)}, 2),
+                        std::make_shared<Spacer>(0, 1)};
+            row.back()->setFlexGrow(1);
+            if (me_.admin_ && !p.me_) {
+                auto remove = button("Remove", [this, login, name] { removePerson(login, name); }, 90);
+                remove->setAccessibilityLabel("Remove " + name);
+                row.push_back(remove);
+            }
+            auto r = line(row, 12);
+            r->setFixedSize(520, 48);
+            people_rows_->addChild(r);
+        }
+        XApplication::requestFrame();
+    });
+}
+
+void Accounts::choose(const std::string& path) {
+    AccountPictureRequest r{};
+    put(r.path_, path);
+    say(picture_says_, path.empty() ? "Taking your picture away…" : "Saving your picture…");
+    call(kService, AccountsOpcode::SetPicture, r, [this](const XBusMessage& m) {
+        const int32_t res = as<AccountResult>(m).result_;
+        say(picture_says_, res == 0 ? "" : why(res));
+        if (res == 0) showMe(me_);
+    });
+}
+
+void Accounts::changePassword() {
+    const std::string cur = current_->text(), a = next_->text(), b = again_->text();
+    if (cur.empty()) { say(password_says_, "Type your current password."); return; }
+    if (const auto p = passwordProblem(a, b); !p.empty()) { say(password_says_, p); return; }
+    if (cur.size() > 127) { say(password_says_, why(-EACCES)); return; }
+    AccountPasswordRequest r{};
+    put(r.current_, cur);
+    put(r.next_, a);
+    change_password_->setEnabled(false);
+    say(password_says_, "Checking…");
+    call(kService, AccountsOpcode::SetPassword, r, [this](const XBusMessage& m) {
+        const int32_t res = as<AccountResult>(m).result_;
+        change_password_->setEnabled(true);
+        current_->setText("");
+        if (res == 0) { next_->setText(""); again_->setText(""); }
+        say(password_says_, res == 0 ? "Your password has been changed." : why(res));
+    });
+    std::memset(&r, 0, sizeof(r));
+}
+
+void Accounts::addPerson() {
+    const std::string login = new_login_->text(), name = new_name_->text(), a = new_password_->text(), b = new_again_->text();
+    for (const auto& p : {loginProblem(login), nameProblem(name), passwordProblem(a, b)})
+        if (!p.empty()) { say(add_says_, p); return; }
+    AccountAddRequest r{};
+    put(r.login_, login);
+    put(r.full_name_, name);
+    put(r.password_, a);
+    r.admin_ = new_admin_->value() ? 1 : 0;
+    add_->setEnabled(false);
+    say(add_says_, "Adding…");
+    call(kService, AccountsOpcode::AddPerson, r, [this, name](const XBusMessage& m) {
+        const int32_t res = as<AccountResult>(m).result_;
+        add_->setEnabled(true);
+        if (res == 0) {
+            for (const auto& f : {new_login_, new_name_, new_password_, new_again_}) f->setText("");
+            new_admin_->setValue(false);
+        }
+        say(add_says_, res == 0 ? "Added " + name + ". They can sign in now." : why(res));
+    });
+    std::memset(&r, 0, sizeof(r));
+}
+
+void Accounts::removePerson(const std::string& login, const std::string& name) {
+    const auto go = [this, login, name](bool delete_files) {
+        AccountRemoveRequest r{};
+        put(r.login_, login);
+        r.delete_files_ = delete_files ? 1 : 0;
+        call(kService, AccountsOpcode::RemovePerson, r, [this, name](const XBusMessage& m) {
+            const int32_t res = as<AccountResult>(m).result_;
+            say(people_says_, res == 0 ? "Removed " + name + "." : why(res));
+        });
+    };
+    Dialog::show("Remove " + name + "?",
+                 "They won't be able to sign in any more. Their files can be kept, in /home/" + login + ", or deleted.",
+                 {{"Cancel", nullptr},
+                  {"Keep Their Files", [go] { go(false); }},
+                  {"Delete Their Files", [go] { go(true); }, true}});
+}
+
+void Accounts::heard(const XBusMessage& m) {
+    if (is(m, kService, AccountsOpcode::Changed)) { load(); return; }
+    if (is(m, "FileChooser", FileChooserOpcode::Response)) {
+        const auto r = as<FileChooserResponse>(m);
+        if (r.request_id_ != chooser_ || chooser_ == 0) return;
+        chooser_ = 0;
+        if (!r.cancelled_ && r.path_[0]) choose(str(r.path_));
+    }
+}
+
+}  // namespace settings

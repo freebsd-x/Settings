@@ -3,6 +3,7 @@
 #include "shared/settings_index.h"
 #include "xkit/application.h"
 #include <algorithm>
+#include "shared/icons.h"
 
 namespace settings {
 
@@ -69,7 +70,7 @@ W Frame::build() {
     side_ = std::make_shared<FlexColumn>(Widgets{top_, found_});
     side_->setCrossAxisAlignment(CrossAxisAlignment::Stretch);
 
-    back_ = std::make_shared<ButtonWidget>("←", [this] { back(); });
+    back_ = std::make_shared<ButtonWidget>(ICON_ARROW_LEFT, [this] { back(); });
     back_->setPadding(8);
     back_->setAccessibilityLabel("Back");
     title_ = text("", 24.0f);
