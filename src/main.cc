@@ -34,6 +34,19 @@ static int         g_accent_idx = 0;
 // An "ask:" request from another app: shown for Allow / Don't Allow (main).
 static std::function<void(const std::string&)> g_ask_open;
 
+// The Assistant waits for the answer: "ask:answer=<its number>:yes|no" back to it
+// (and to it only: an answer never opens another app).
+static void answer_asker(const std::string& reply, bool yes) {
+    if (!g_xbus || reply.empty() || reply.size() > 12 ||
+        reply.find_first_not_of("0123456789") != std::string::npos) return;
+    ShellLaunchRequest req{};
+    std::strncpy(req.app_id_, "com.freebsdx.assistant", sizeof(req.app_id_) - 1);
+    const std::string what = "ask:answer=" + reply + (yes ? ":yes" : ":no");
+    std::strncpy(req.file_path_, what.c_str(), sizeof(req.file_path_) - 1);
+    g_xbus->Call("com.freebsdx.Shell", static_cast<uint32_t>(ShellOpcode::LaunchWithFile),
+                 {reinterpret_cast<const uint8_t*>(&req), sizeof(req)}, nullptr);
+}
+
 static void theme_set(bool dark, int accent_idx) {
     if (!g_xbus) return;
     g_dark_mode   = dark;
@@ -1037,18 +1050,23 @@ int main(int argc, char** argv) {
     auto ask_text = std::make_shared<TextWidget>("", 15.0f);
     ask_text->setFlexGrow(1.0f);
     auto asked = std::make_shared<std::function<void()>>();
+    auto asker = std::make_shared<std::string>();         // its reply number, if it gave one
     auto ask_row = std::make_shared<FlexRow>();
-    auto allow_btn = std::make_shared<ButtonWidget>("Allow", [asked, ask_row] {
+    auto allow_btn = std::make_shared<ButtonWidget>("Allow", [asked, asker, ask_row] {
         ask_row->setVisibility(false);
         if (*asked) (*asked)();
+        if (*asked) answer_asker(*asker, true);
         *asked = nullptr;
+        asker->clear();
     });
     allow_btn->setPadding(10);
     allow_btn->setBackgroundColor(ThemeRole::AccentFill);
     allow_btn->setColor(ThemeRole::OnAccent);
-    auto deny_btn = std::make_shared<ButtonWidget>("Don't Allow", [asked, ask_row] {
+    auto deny_btn = std::make_shared<ButtonWidget>("Don't Allow", [asked, asker, ask_row] {
         ask_row->setVisibility(false);
+        if (*asked) answer_asker(*asker, false);
         *asked = nullptr;
+        asker->clear();
     });
     deny_btn->setPadding(10);
     ask_row->addChild(ask_text);
@@ -1059,7 +1077,13 @@ int main(int argc, char** argv) {
     ask_row->setCrossAxisAlignment(CrossAxisAlignment::Center);
     ask_row->setBackgroundColor(ThemeRole::SurfaceRaised);
     ask_row->setVisibility(false);
-    g_ask_open = [ask_text, ask_row, asked, dark_sw, brightness_slider, bt_sw, wifi_sw](const std::string& what) {
+    g_ask_open = [ask_text, ask_row, asked, asker, dark_sw, brightness_slider, bt_sw, wifi_sw](const std::string& asked_for) {
+        // "ask:dark=1;reply=7": ;reply= says where the answer goes (answer_asker).
+        std::string what = asked_for, reply;
+        if (const auto r = what.rfind(";reply="); r != std::string::npos) {
+            reply = what.substr(r + 7);
+            what.resize(r);
+        }
         const auto eq = what.find('=');
         if (eq == std::string::npos) return;
         const std::string key = what.substr(4, eq - 4), value = what.substr(eq + 1);
@@ -1107,7 +1131,9 @@ int main(int argc, char** argv) {
         } else {
             return;
         }
+        if (*asked) answer_asker(*asker, false);           // a new question: the one before is a no
         *asked = [act] { if (g_xbus) act(); };
+        *asker = reply;
         ask_text->setText("Another app asks Settings to " + doing + ".");
         ask_row->setVisibility(true);
         XApplication::announce("Another app asks Settings to " + doing);
