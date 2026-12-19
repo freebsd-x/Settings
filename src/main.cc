@@ -1054,6 +1054,7 @@ int main(int argc, char** argv) {
     auto ask_row = std::make_shared<FlexRow>();
     auto allow_btn = std::make_shared<ButtonWidget>("Allow", [asked, asker, ask_row] {
         ask_row->setVisibility(false);
+        ask_row->setPadding(0.0f);       // (hidden, its padding still took room: scroll-keys)
         if (*asked) (*asked)();
         if (*asked) answer_asker(*asker, true);
         *asked = nullptr;
@@ -1064,6 +1065,7 @@ int main(int argc, char** argv) {
     allow_btn->setColor(ThemeRole::OnAccent);
     auto deny_btn = std::make_shared<ButtonWidget>("Don't Allow", [asked, asker, ask_row] {
         ask_row->setVisibility(false);
+        ask_row->setPadding(0.0f);       // (hidden, its padding still took room: scroll-keys)
         if (*asked) answer_asker(*asker, false);
         *asked = nullptr;
         asker->clear();
@@ -1073,7 +1075,7 @@ int main(int argc, char** argv) {
     ask_row->addChild(allow_btn);
     ask_row->addChild(deny_btn);
     ask_row->setGap(8.0f);
-    ask_row->setPadding(14.0f);
+    ask_row->setPadding(0.0f);                // 14 while it is shown
     ask_row->setCrossAxisAlignment(CrossAxisAlignment::Center);
     ask_row->setBackgroundColor(ThemeRole::SurfaceRaised);
     ask_row->setVisibility(false);
@@ -1135,6 +1137,7 @@ int main(int argc, char** argv) {
         *asked = [act] { if (g_xbus) act(); };
         *asker = reply;
         ask_text->setText("Another app asks Settings to " + doing + ".");
+        ask_row->setPadding(14.0f);
         ask_row->setVisibility(true);
         XApplication::announce("Another app asks Settings to " + doing);
         XApplication::requestFrame();
