@@ -10,6 +10,7 @@
 #include <sys/utsname.h>
 #include <algorithm>
 #include <chrono>
+#include <functional>
 #include <map>
 #include <thread>
 #include <cstdlib>
@@ -30,6 +31,9 @@ static int         g_accent_idx = 0;
 
 // Send the current dark_mode + accent_idx to the Theme service.
 // All apps receive a ThemeChanged broadcast and re-render immediately.
+// An "ask:" request from another app: shown for Allow / Don't Allow (main).
+static std::function<void(const std::string&)> g_ask_open;
+
 static void theme_set(bool dark, int accent_idx) {
     if (!g_xbus) return;
     g_dark_mode   = dark;
@@ -1027,9 +1031,99 @@ int main(int argc, char** argv) {
     };
     frame.hide("vrr", true);                            // (until it's known)
     frame.hide("hdr", true);
-    XApplication::setOnOpen([](const std::string& what) { frame.open(what); });
+    // ── Asked from another app (the Assistant): "ask:dark=1" ────────────────
+    // Any app may send one, so nothing changes until the person presses Allow
+    // here, in Settings' own window; the card says what would change.
+    auto ask_text = std::make_shared<TextWidget>("", 15.0f);
+    ask_text->setFlexGrow(1.0f);
+    auto asked = std::make_shared<std::function<void()>>();
+    auto ask_row = std::make_shared<FlexRow>();
+    auto allow_btn = std::make_shared<ButtonWidget>("Allow", [asked, ask_row] {
+        ask_row->setVisibility(false);
+        if (*asked) (*asked)();
+        *asked = nullptr;
+    });
+    allow_btn->setPadding(10);
+    allow_btn->setBackgroundColor(ThemeRole::AccentFill);
+    allow_btn->setColor(ThemeRole::OnAccent);
+    auto deny_btn = std::make_shared<ButtonWidget>("Don't Allow", [asked, ask_row] {
+        ask_row->setVisibility(false);
+        *asked = nullptr;
+    });
+    deny_btn->setPadding(10);
+    ask_row->addChild(ask_text);
+    ask_row->addChild(allow_btn);
+    ask_row->addChild(deny_btn);
+    ask_row->setGap(8.0f);
+    ask_row->setPadding(14.0f);
+    ask_row->setCrossAxisAlignment(CrossAxisAlignment::Center);
+    ask_row->setBackgroundColor(ThemeRole::SurfaceRaised);
+    ask_row->setVisibility(false);
+    g_ask_open = [ask_text, ask_row, asked, dark_sw, brightness_slider, bt_sw, wifi_sw](const std::string& what) {
+        const auto eq = what.find('=');
+        if (eq == std::string::npos) return;
+        const std::string key = what.substr(4, eq - 4), value = what.substr(eq + 1);
+        const bool on = value == "1" || value == "on";
+        std::string doing;
+        std::function<void()> act;
+        if (key == "dark" && (on || value == "0" || value == "off")) {
+            doing = on ? "turn on dark mode" : "turn off dark mode";
+            act = [on, dark_sw] { theme_set(on, g_accent_idx); dark_sw->setValue(on); };
+        } else if (key == "brightness") {
+            char* end = nullptr;
+            const long level = std::strtol(value.c_str(), &end, 10);
+            if (value.empty() || *end || level < 0 || level > 100) return;
+            doing = "set the screen brightness to " + std::to_string(level) + "%";
+            act = [level, brightness_slider] {
+                BacklightState bs{};
+                bs.level_ = static_cast<uint32_t>(level);
+                g_xbus->Call("com.freebsdx.Backlight", static_cast<uint32_t>(BacklightOpcode::SetBrightness),
+                             {reinterpret_cast<const uint8_t*>(&bs), sizeof(bs)}, [](const XBusMessage&) {});
+                brightness_slider->setValue(static_cast<float>(level) / 100.0f);
+            };
+        } else if (key == "bluetooth" && (on || value == "0" || value == "off")) {
+            doing = on ? "turn Bluetooth on" : "turn Bluetooth off";
+            act = [on, bt_sw] {
+                BluetoothEnableRequest req{};
+                req.enabled_ = on ? 1u : 0u;
+                g_xbus->Call("com.freebsdx.Bluetooth", static_cast<uint32_t>(BluetoothOpcode::SetEnabled),
+                             {reinterpret_cast<const uint8_t*>(&req), sizeof(req)}, [](const XBusMessage&) {});
+                bt_sw->setValue(on);
+            };
+        } else if (key == "wifi" && value == "off") {
+            doing = "disconnect from Wi-Fi";
+            act = [wifi_sw] {
+                g_xbus->Call("com.freebsdx.Network", static_cast<uint32_t>(NetworkOpcode::Disconnect), {}, [](const XBusMessage&) {});
+                wifi_sw->setValue(false);
+            };
+        } else if (key == "wifi" && !value.empty() && value.size() < sizeof(WifiConnectRequest{}.ssid_)) {
+            doing = "connect to the Wi-Fi network \u201c" + value + "\u201d (with its saved password)";
+            act = [value] {
+                WifiConnectRequest req{};
+                std::strncpy(req.ssid_, value.c_str(), sizeof(req.ssid_) - 1);
+                g_xbus->Call("com.freebsdx.Network", static_cast<uint32_t>(NetworkOpcode::Connect),
+                             {reinterpret_cast<const uint8_t*>(&req), sizeof(req)}, [](const XBusMessage&) {});
+            };
+        } else {
+            return;
+        }
+        *asked = [act] { if (g_xbus) act(); };
+        ask_text->setText("Another app asks Settings to " + doing + ".");
+        ask_row->setVisibility(true);
+        XApplication::announce("Another app asks Settings to " + doing);
+        XApplication::requestFrame();
+    };
+    XApplication::setOnOpen([](const std::string& what) {
+        if (what.starts_with("ask:")) { if (g_ask_open) g_ask_open(what); return; }
+        frame.open(what);
+    });
+    auto page = std::make_shared<FlexColumn>();
+    page->setCrossAxisAlignment(CrossAxisAlignment::Stretch);
+    page->addChild(ask_row);
+    root->setFlexGrow(1.0f);
+    page->addChild(root);
 
-    return XApplication::Run(root, "/tmp/freebsdx.sock", true, false,
+    return XApplication::Run(page, "/tmp/freebsdx.sock", true, false,
         [dark_sw, accent_seg, battery_label, sleep_stepper, lid_group, nightshift_sw,
          brightness_slider, bt_sw, bt_device_col,
          wifi_status_label, wifi_sw, rebuild_network_list,
@@ -1045,7 +1139,8 @@ int main(int argc, char** argv) {
             advanced.start(frame);
             accounts.start(frame);
             multitasking.start();
-            frame.open(open);
+            if (open.starts_with("ask:")) { if (g_ask_open) g_ask_open(open); }
+            else frame.open(open);
             if (g_load_folders) g_load_folders();
 
             // ── Display scale: as it is ───────────────────────────────────────
