@@ -1052,9 +1052,12 @@ int main(int argc, char** argv) {
     auto asked = std::make_shared<std::function<void()>>();
     auto asker = std::make_shared<std::string>();         // its reply number, if it gave one
     auto ask_row = std::make_shared<FlexRow>();
-    auto allow_btn = std::make_shared<ButtonWidget>("Allow", [asked, asker, ask_row] {
-        ask_row->setVisibility(false);
-        ask_row->setPadding(0.0f);       // (hidden, its padding still took room: scroll-keys)
+    // The row is in the page only while it asks: hidden, it would still take its
+    // height (xkit lays out hidden widgets, buttons and all) and push the window down.
+    auto ask_slot = std::make_shared<FlexColumn>();
+    ask_slot->setCrossAxisAlignment(CrossAxisAlignment::Stretch);
+    auto allow_btn = std::make_shared<ButtonWidget>("Allow", [asked, asker, ask_slot] {
+        ask_slot->clearChildren();
         if (*asked) (*asked)();
         if (*asked) answer_asker(*asker, true);
         *asked = nullptr;
@@ -1063,9 +1066,8 @@ int main(int argc, char** argv) {
     allow_btn->setPadding(10);
     allow_btn->setBackgroundColor(ThemeRole::AccentFill);
     allow_btn->setColor(ThemeRole::OnAccent);
-    auto deny_btn = std::make_shared<ButtonWidget>("Don't Allow", [asked, asker, ask_row] {
-        ask_row->setVisibility(false);
-        ask_row->setPadding(0.0f);       // (hidden, its padding still took room: scroll-keys)
+    auto deny_btn = std::make_shared<ButtonWidget>("Don't Allow", [asked, asker, ask_slot] {
+        ask_slot->clearChildren();
         if (*asked) answer_asker(*asker, false);
         *asked = nullptr;
         asker->clear();
@@ -1075,11 +1077,10 @@ int main(int argc, char** argv) {
     ask_row->addChild(allow_btn);
     ask_row->addChild(deny_btn);
     ask_row->setGap(8.0f);
-    ask_row->setPadding(0.0f);                // 14 while it is shown
+    ask_row->setPadding(14.0f);
     ask_row->setCrossAxisAlignment(CrossAxisAlignment::Center);
     ask_row->setBackgroundColor(ThemeRole::SurfaceRaised);
-    ask_row->setVisibility(false);
-    g_ask_open = [ask_text, ask_row, asked, asker, dark_sw, brightness_slider, bt_sw, wifi_sw](const std::string& asked_for) {
+    g_ask_open = [ask_text, ask_row, ask_slot, asked, asker, dark_sw, brightness_slider, bt_sw, wifi_sw](const std::string& asked_for) {
         // "ask:dark=1;reply=7": ;reply= says where the answer goes (answer_asker).
         std::string what = asked_for, reply;
         if (const auto r = what.rfind(";reply="); r != std::string::npos) {
@@ -1137,8 +1138,7 @@ int main(int argc, char** argv) {
         *asked = [act] { if (g_xbus) act(); };
         *asker = reply;
         ask_text->setText("Another app asks Settings to " + doing + ".");
-        ask_row->setPadding(14.0f);
-        ask_row->setVisibility(true);
+        if (ask_slot->childCount() == 0) ask_slot->addChild(ask_row);
         XApplication::announce("Another app asks Settings to " + doing);
         XApplication::requestFrame();
     };
@@ -1148,7 +1148,7 @@ int main(int argc, char** argv) {
     });
     auto page = std::make_shared<FlexColumn>();
     page->setCrossAxisAlignment(CrossAxisAlignment::Stretch);
-    page->addChild(ask_row);
+    page->addChild(ask_slot);
     root->setFlexGrow(1.0f);
     page->addChild(root);
 
