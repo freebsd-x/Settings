@@ -1,5 +1,5 @@
 {
-  "name": "System Settings",
+  "name": "Settings",
   "version": "1.0.0",
   "identifier": "com.freebsdx.settings",
   "executable": "bin/settings",

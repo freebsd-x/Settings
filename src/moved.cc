@@ -106,8 +106,8 @@ Page Moved::keyboard() {
     }, "Another one");
     layout_->setAccessibilityLabel("Keyboard Layout");
     // The languages there are: as ImeService has them.
-    languages_ = {"us-qwerty", "hangul-2beolsik", "romaji-kana"};
-    language_ = std::make_shared<SegmentedControlWidget>(std::vector<std::string>{"As on the keys", "Korean", "Japanese"}, 0, [this](int i) {
+    languages_ = {"us-qwerty", "hangul-2beolsik"};
+    language_ = std::make_shared<SegmentedControlWidget>(std::vector<std::string>{"As on the keys", "Korean"}, 0, [this](int i) {
         if (i < 0 || i >= static_cast<int>(languages_.size())) return;
         ImSetRequest r{};
         put(r.name_, languages_[static_cast<size_t>(i)]);
