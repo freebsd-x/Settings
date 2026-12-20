@@ -79,6 +79,11 @@ static void cfg_set(const char* key, const char* value) {
 }
 
 // A row of choices: each circle and its label on one line, level with each other.
+// The power rows (a laptop has one of each for plugged in and on battery): told what's set,
+// and whether it's a desktop (one of each).
+static std::function<void(uint32_t plugged, uint32_t battery)> g_sleep_now, g_off_now;
+static std::function<void(bool desktop)> g_power_rows;
+
 static std::shared_ptr<Widget> radio_row(const std::shared_ptr<RadioGroupController>& group,
                                          const std::vector<std::string>& labels) {
     std::vector<std::shared_ptr<Widget>> row;
@@ -812,27 +817,44 @@ int main(int argc, char** argv) {
     // Sleep timeout — Never / 5 m / 15 m / 30 m / 1 hr, as a compact stepper
     // (index 0..4; default Never). The formatter shows the label; onChanged maps
     // the index to the backend's seconds value.
+    // A laptop has one for each: plugged in and on battery (a desktop only the first).
     static const char* kSleepLabels[] = {"Never", "5 m", "15 m", "30 m", "1 hr"};
-    auto sleep_stepper = std::make_shared<StepperWidget>(0, 0, 4, 1, [](float v) {
-        if (!g_xbus) return;
-        int idx = static_cast<int>(v);
-        static const uint32_t kSeconds[] = {0, 5*60, 15*60, 30*60, 60*60};
-        PowerSleepTimeoutRequest req{};
-        req.seconds_ = kSeconds[idx >= 0 && idx < 5 ? idx : 2];
-        g_xbus->Call("com.freebsdx.Power",
-            static_cast<uint32_t>(PowerOpcode::SetSleepTimeout),
-            {reinterpret_cast<const uint8_t*>(&req), sizeof(req)},
-            [](const XBusMessage&) {});
-    });
-    sleep_stepper->setWidth(150.0f);
-    sleep_stepper->setFormatter([](float v) {
-        int idx = static_cast<int>(v);
-        return std::string(kSleepLabels[idx >= 0 && idx < 5 ? idx : 0]);
-    });
+    static const uint32_t kSleepSeconds[] = {0, 5*60, 15*60, 30*60, 60*60};
+    const auto sleepStepper = [](PowerSource which) {
+        auto st = std::make_shared<StepperWidget>(0, 0, 4, 1, [which](float v) {
+            if (!g_xbus) return;
+            int idx = static_cast<int>(v);
+            PowerSleepTimeoutRequest req{};
+            req.seconds_ = kSleepSeconds[idx >= 0 && idx < 5 ? idx : 2];
+            req.which_ = static_cast<uint32_t>(which);
+            g_xbus->Call("com.freebsdx.Power",
+                static_cast<uint32_t>(PowerOpcode::SetSleepTimeout),
+                {reinterpret_cast<const uint8_t*>(&req), sizeof(req)},
+                [](const XBusMessage&) {});
+        });
+        st->setWidth(150.0f);
+        st->setFormatter([](float v) {
+            int idx = static_cast<int>(v);
+            return std::string(kSleepLabels[idx >= 0 && idx < 5 ? idx : 0]);
+        });
+        return st;
+    };
+    auto sleep_stepper = sleepStepper(PowerSource::PluggedIn), sleep_stepper_battery = sleepStepper(PowerSource::OnBattery);
+    auto sleep_title = std::make_shared<TextWidget>("Sleep After, Plugged In", 15.0f);
     auto tile_sleep = std::make_shared<ListTileWidget>();
     tile_sleep
-        ->setTitle(std::make_shared<TextWidget>("Sleep After", 15.0f))
+        ->setTitle(sleep_title)
         .setSubtitle(sleep_stepper);
+    auto tile_sleep_battery = std::make_shared<ListTileWidget>();
+    tile_sleep_battery
+        ->setTitle(std::make_shared<TextWidget>("Sleep After, On Battery", 15.0f))
+        .setSubtitle(sleep_stepper_battery);
+    g_sleep_now = [sleep_stepper, sleep_stepper_battery](uint32_t plugged, uint32_t battery) {
+        for (int i = 0; i < 5; ++i) {
+            if (plugged == kSleepSeconds[i]) sleep_stepper->setValue(static_cast<float>(i));
+            if (battery == kSleepSeconds[i]) sleep_stepper_battery->setValue(static_cast<float>(i));
+        }
+    };
 
     // Lid close action
     auto lid_group = RadioGroupController::create();
@@ -965,21 +987,45 @@ int main(int argc, char** argv) {
         ->setTitle(std::make_shared<TextWidget>("Background", 15.0f))
         .setSubtitle(lock_bg_row);
 
-    auto off_group = RadioGroupController::create();
     static const uint32_t kOffSeconds[] = {0, 2*60, 5*60, 10*60, 30*60};
-    auto off_row = radio_row(off_group, {"Never", "2 m", "5 m", "10 m", "30 m"});
-    off_group->select(3);
-    off_group->subscribe([](int idx) {
-        if (!g_xbus) return;
-        ScreenTimeoutRequest req{};
-        req.timeout_secs_ = kOffSeconds[idx >= 0 && idx < 5 ? idx : 3];
-        g_xbus->Call("com.freebsdx.ScreenTimeout", static_cast<uint32_t>(ScreenTimeoutOpcode::SetTimeout),
-                     {reinterpret_cast<const uint8_t*>(&req), sizeof(req)}, nullptr);
-    });
+    // Each of them only sent once it's known (the first answer selects without sending).
+    auto off_known = std::make_shared<bool>(false);
+    const auto offGroup = [off_known](PowerSource which) {
+        auto g = RadioGroupController::create();
+        g->select(3);
+        g->subscribe([which, off_known](int idx) {
+            if (!g_xbus || !*off_known) return;
+            ScreenTimeoutRequest req{};
+            req.timeout_secs_ = kOffSeconds[idx >= 0 && idx < 5 ? idx : 3];
+            req.which_ = static_cast<uint32_t>(which);
+            g_xbus->Call("com.freebsdx.ScreenTimeout", static_cast<uint32_t>(ScreenTimeoutOpcode::SetTimeout),
+                         {reinterpret_cast<const uint8_t*>(&req), sizeof(req)}, nullptr);
+        });
+        return g;
+    };
+    auto off_group = offGroup(PowerSource::PluggedIn), off_group_battery = offGroup(PowerSource::OnBattery);
+    auto off_title = std::make_shared<TextWidget>("Turn Screen Off After, Plugged In", 15.0f);
     auto tile_screen_off = std::make_shared<ListTileWidget>();
     tile_screen_off
-        ->setTitle(std::make_shared<TextWidget>("Turn Screen Off After", 15.0f))
-        .setSubtitle(off_row);
+        ->setTitle(off_title)
+        .setSubtitle(radio_row(off_group, {"Never", "2 m", "5 m", "10 m", "30 m"}));
+    auto tile_screen_off_battery = std::make_shared<ListTileWidget>();
+    tile_screen_off_battery
+        ->setTitle(std::make_shared<TextWidget>("Turn Screen Off After, On Battery", 15.0f))
+        .setSubtitle(radio_row(off_group_battery, {"Never", "2 m", "5 m", "10 m", "30 m"}));
+    g_off_now = [off_group, off_group_battery, off_known](uint32_t plugged, uint32_t battery) {
+        *off_known = false;
+        for (int i = 0; i < 5; ++i) {
+            if (plugged == kOffSeconds[i]) off_group->select(i);
+            if (battery == kOffSeconds[i]) off_group_battery->select(i);
+        }
+        *off_known = true;
+    };
+    // A desktop computer: one of each, named as before.
+    g_power_rows = [sleep_title, off_title](bool desktop) {
+        sleep_title->setText(desktop ? "Sleep After" : "Sleep After, Plugged In");
+        off_title->setText(desktop ? "Turn Screen Off After" : "Turn Screen Off After, Plugged In");
+    };
 
     auto tile_lock_timeout = std::make_shared<ListTileWidget>();
     tile_lock_timeout
@@ -1020,9 +1066,9 @@ int main(int argc, char** argv) {
         multitasking.page(),
         {"sound", ICON_VOLUME, "Sound", and_then({{"", {{"volume", tile_volume}, {"", tile_mute}, {"output", tile_output}, {"", tile_streams}}}}, advanced.sound())},
         {"notifications", ICON_BELL, "Notifications", and_then(moved.notifications(), advanced.notifications())},
-        {"power", ICON_BOLT, "Power", {{"", {{"battery", tile_battery}, {"sleep", tile_sleep}, {"lid", tile_lid}, {"leave", tile_power_btns}}},
+        {"power", ICON_BOLT, "Power", {{"", {{"battery", tile_battery}, {"sleep", tile_sleep}, {"sleepbattery", tile_sleep_battery}, {"lid", tile_lid}, {"leave", tile_power_btns}}},
                                   {"Speed", {{"profiles", tile_profile}, {"", tile_cpu_freq}}}, advanced.battery()}},
-        {"lock", ICON_LOCK, "Lock Screen", {{"", {{"locktime", tile_lock_timeout}, {"screenoff", tile_screen_off}, {"lockbackground", tile_lock_bg}, {"", tile_lock_now}}}}},
+        {"lock", ICON_LOCK, "Lock Screen", {{"", {{"locktime", tile_lock_timeout}, {"screenoff", tile_screen_off}, {"screenoffbattery", tile_screen_off_battery}, {"lockbackground", tile_lock_bg}, {"", tile_lock_now}}}}},
         with(moved.mouse(), advanced.gestures()),
         with(with(moved.keyboard(), advanced.replacements()), advanced.keyLight()),
         moved.time(),
@@ -1571,6 +1617,8 @@ int main(int argc, char** argv) {
                     std::memcpy(&ps, resp.payload_, sizeof(ps));
                     std::string txt;
                     for (const char* row : {"battery", "lid"}) frame.hide(row, ps.battery_state_ == 3);   // (a desktop computer)
+                    for (const char* row : {"sleepbattery", "screenoffbattery"}) frame.hide(row, ps.battery_state_ == 3);
+                    if (g_power_rows) g_power_rows(ps.battery_state_ == 3);
                     if (ps.battery_state_ == 3) {
                         txt = "No battery";
                     } else {
@@ -1601,12 +1649,10 @@ int main(int argc, char** argv) {
             g_xbus->Call("com.freebsdx.Power",
                 static_cast<uint32_t>(PowerOpcode::GetSleepTimeout),
                 {},
-                [sleep_stepper](const XBusMessage& resp) {
+                [](const XBusMessage& resp) {
                     PowerSleepTimeoutRequest r{};
                     std::memcpy(&r, resp.payload_, sizeof(r));
-                    static const uint32_t kSeconds[] = {0, 5*60, 15*60, 30*60, 60*60};
-                    for (int i = 0; i < 5; ++i)
-                        if (r.seconds_ == kSeconds[i]) { sleep_stepper->setValue(i); break; }
+                    if (g_sleep_now) g_sleep_now(r.plugged_in_secs_, r.on_battery_secs_);
                 });
 
             g_xbus->Call("com.freebsdx.Power",
@@ -1672,12 +1718,10 @@ int main(int argc, char** argv) {
                 });
             g_xbus->Call("com.freebsdx.ScreenTimeout",
                 static_cast<uint32_t>(ScreenTimeoutOpcode::GetTimeout), {},
-                [off_group](const XBusMessage& resp) {
+                [](const XBusMessage& resp) {
                     ScreenTimeoutState st{};
                     std::memcpy(&st, resp.payload_, sizeof(st));
-                    static const uint32_t kSecs[] = {0, 2*60, 5*60, 10*60, 30*60};
-                    for (int i = 0; i < 5; ++i)
-                        if (st.timeout_secs_ == kSecs[i]) off_group->select(i);
+                    if (g_off_now) g_off_now(st.plugged_in_secs_, st.on_battery_secs_);
                 });
 
 
