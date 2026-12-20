@@ -1574,12 +1574,18 @@ int main(int argc, char** argv) {
                     if (ps.battery_state_ == 3) {
                         txt = "No battery";
                     } else {
+                        const auto hm = [](uint32_t m) {
+                            return m >= 60 ? std::to_string(m / 60) + " h " + (m % 60 < 10 ? "0" : "") + std::to_string(m % 60) + " min"
+                                           : std::to_string(m) + " min";
+                        };
                         txt = std::to_string(ps.battery_life_) + "%";
-                        if (ps.battery_state_ == 1)      txt += " — Charging";
-                        else if (ps.battery_state_ == 2) txt += " — Full";
+                        if (ps.battery_state_ == 1)
+                            txt += ps.time_to_full_ != 0xFFFFFFFFu ? " — Charging, full in " + hm(ps.time_to_full_) : " — Charging";
+                        else if (ps.battery_state_ == 2) txt += ps.battery_life_ >= 99 ? " — Full" : " — Plugged in, not charging";
+                        else if (ps.critical_)           txt += " — Nearly empty: plug in now";
                         else if (ps.time_remaining_ != 0xFFFFFFFFu)
-                            txt += " — " + std::to_string(ps.time_remaining_) + " min remaining";
-                        txt += ps.on_ac_ ? "  (AC)" : "  (Battery)";
+                            txt += " — " + hm(ps.time_remaining_) + " left";
+                        txt += ps.on_ac_ ? "  (Plugged in)" : "  (On battery)";
                     }
                     battery_label->setText(txt);
                 });
