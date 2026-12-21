@@ -495,6 +495,64 @@ int main(int argc, char** argv) {
         ->setTitle(std::make_shared<TextWidget>("Output Device", 15.0f))
         .setSubtitle(sink_col);
 
+    // Microphone: which input recordings come from. Automatic (a headset's while it's
+    // connected, else the built-in one), or one chosen. Filled from ListSources on
+    // connect and whenever Audio says something changed (VolumeChanged).
+    auto input_col = std::make_shared<FlexColumn>(
+        std::vector<std::shared_ptr<Widget>>{std::make_shared<TextWidget>("—", 12.0f)});
+    auto tile_input = std::make_shared<ListTileWidget>();
+    tile_input
+        ->setTitle(std::make_shared<TextWidget>("Microphone", 15.0f))
+        .setSubtitle(input_col);
+    auto refresh_inputs = std::make_shared<std::function<void()>>();
+    *refresh_inputs = [input_col, weak = std::weak_ptr<std::function<void()>>(refresh_inputs)]() {
+        if (!g_xbus) return;
+        // Every page (one input each), then the rows.
+        auto got = std::make_shared<std::vector<AudioDevice>>();
+        auto fetch = std::make_shared<std::function<void(uint32_t)>>();
+        *fetch = [input_col, got, weak, wf = std::weak_ptr<std::function<void(uint32_t)>>(fetch)](uint32_t page) {
+            g_xbus->Call("com.freebsdx.Audio", static_cast<uint32_t>(AudioOpcode::ListSources),
+                {reinterpret_cast<const uint8_t*>(&page), sizeof(page)},
+                [input_col, got, weak, f = wf.lock(), page](const XBusMessage& resp) {   // (f: alive while a page is asked for)
+                    AudioDevicePage pg{};
+                    std::memcpy(&pg, resp.payload_, sizeof(pg));
+                    if (pg.valid_) got->push_back(pg.device_);
+                    if (pg.valid_ && pg.has_more_ && page < 16 && f) { (*f)(page + 1); return; }
+                    auto choose = [weak](std::string path) {
+                        if (!g_xbus) return;
+                        AudioDeviceRequest req{};
+                        std::strncpy(req.path_, path.c_str(), sizeof(req.path_) - 1);
+                        g_xbus->Call("com.freebsdx.Audio", static_cast<uint32_t>(AudioOpcode::SetDefaultSource),
+                            {reinterpret_cast<const uint8_t*>(&req), sizeof(req)},
+                            [weak](const XBusMessage&) { if (auto r = weak.lock()) (*r)(); });
+                    };
+                    input_col->clearChildren();
+                    if (got->empty()) {
+                        input_col->addChild(std::make_shared<TextWidget>(
+                            "No microphone (or the microphone is blocked in Privacy)", 12.0f));
+                        return;
+                    }
+                    bool any_chosen = false;
+                    std::string in_use;
+                    for (const auto& d : *got) {
+                        if (d.is_default_ & 2u) any_chosen = true;
+                        if (d.is_default_ & 1u) in_use = d.name_;
+                    }
+                    input_col->addChild(std::make_shared<ButtonWidget>(
+                        std::string("Automatic") + (any_chosen ? "" : "  " ICON_CHECK),
+                        [choose] { choose(""); }));
+                    for (const auto& d : *got)
+                        input_col->addChild(std::make_shared<ButtonWidget>(
+                            std::string(d.name_) + ((d.is_default_ & 2u) ? "  " ICON_CHECK : ""),
+                            [choose, path = std::string(d.path_)] { choose(path); }));
+                    if (!any_chosen && !in_use.empty())
+                        input_col->addChild(std::make_shared<TextWidget>(
+                            "In use: " + in_use + ". A headset's microphone is used while it's connected.", 12.0f));
+                });
+        };
+        (*fetch)(0);
+    };
+
     // Per-app stream volumes — populated from ListStreams on connect + VolumeChanged.
     auto stream_col = std::make_shared<FlexColumn>(
         std::vector<std::shared_ptr<Widget>>{});
@@ -1064,7 +1122,7 @@ int main(int argc, char** argv) {
         {"appearance", ICON_HALF, "Appearance", {{"Colours", {{"darkmode", tile_dark}, {"accent", tile_accent}}},
                                             {"Wallpaper", {{"wallpaper", tile_wallpaper}, {"", wallpaper_fit}, {"", wallpaper_btn_row}}}, advanced.rotation(), multitasking.taskbar()}},
         multitasking.page(),
-        {"sound", ICON_VOLUME, "Sound", and_then({{"", {{"volume", tile_volume}, {"", tile_mute}, {"output", tile_output}, {"", tile_streams}}}}, advanced.sound())},
+        {"sound", ICON_VOLUME, "Sound", and_then({{"", {{"volume", tile_volume}, {"", tile_mute}, {"output", tile_output}, {"microphone", tile_input}, {"", tile_streams}}}}, advanced.sound())},
         {"notifications", ICON_BELL, "Notifications", and_then(moved.notifications(), advanced.notifications())},
         {"power", ICON_BOLT, "Power", {{"", {{"battery", tile_battery}, {"sleep", tile_sleep}, {"sleepbattery", tile_sleep_battery}, {"lid", tile_lid}, {"leave", tile_power_btns}}},
                                   {"Speed", {{"profiles", tile_profile}, {"", tile_cpu_freq}}}, advanced.battery()}},
@@ -1203,7 +1261,7 @@ int main(int argc, char** argv) {
          brightness_slider, bt_sw, bt_device_col,
          wifi_status_label, wifi_sw, rebuild_network_list,
          vpn_status_label, vpn_sw, vpn_import_input,
-         volume_slider, mute_sw, sink_col, sink_label, stream_col,
+         volume_slider, mute_sw, sink_col, sink_label, stream_col, refresh_inputs,
          lock_group, lock_policy, lock_bg_group, off_group,
          profile_group, cpu_freq_label, seats_label,
          wallpaper_path_input, wallpaper_fit, wp_chooser_req, dev_capture_sw, sticks_sw,
@@ -1362,6 +1420,8 @@ int main(int argc, char** argv) {
                             std::make_shared<TextWidget>("No output devices", 12.0f));
                 });
 
+            (*refresh_inputs)();
+
             // Load page 0 of active streams.
             g_xbus->Call("com.freebsdx.Audio",
                 static_cast<uint32_t>(AudioOpcode::ListStreams),
@@ -1370,7 +1430,7 @@ int main(int argc, char** argv) {
 
             // Subscribe to broadcasts: VolumeChanged, VpnChanged, NetworkChanged,
             // ProfileChanged, RemoteDesktop StatusChanged — all handled in one callback.
-            g_xbus->OnBroadcast([volume_slider, mute_sw, rebuild_streams,
+            g_xbus->OnBroadcast([volume_slider, mute_sw, rebuild_streams, refresh_inputs,
                                   vpn_status_label, vpn_sw,
                                   wifi_status_label, wifi_sw, rebuild_network_list,
                                   profile_group, cpu_freq_label,
@@ -1438,6 +1498,7 @@ int main(int argc, char** argv) {
                     std::memcpy(&vs, bcast.payload_, sizeof(vs));
                     volume_slider->setValue(static_cast<float>(vs.volume_) / 100.0f);
                     mute_sw->setValue(vs.muted_ != 0);
+                    (*refresh_inputs)();   // (an input came or went, or one was chosen)
                     if (g_xbus) {
                         uint32_t pg0 = 0;
                         g_xbus->Call("com.freebsdx.Audio",
