@@ -89,13 +89,38 @@ static std::shared_ptr<Widget> radio_row(const std::shared_ptr<RadioGroupControl
     std::vector<std::shared_ptr<Widget>> row;
     for (size_t i = 0; i < labels.size(); ++i) {
         if (i) row.push_back(std::make_shared<Spacer>(14, 1));
-        row.push_back(std::make_shared<RadioButtonWidget>(group, static_cast<int>(i)));
-        row.push_back(std::make_shared<Spacer>(6, 1));
-        row.push_back(std::make_shared<TextWidget>(labels[i], 13.0f));
+        auto dot = std::make_shared<RadioButtonWidget>(group, static_cast<int>(i));
+        dot->setCursor(CursorShape::Pointer);     // (a hand over it, and Tab reaches it)
+        dot->setAccessibilityLabel(labels[i]);
+        auto pair = std::make_shared<FlexRow>(std::vector<std::shared_ptr<Widget>>{
+            dot, std::make_shared<Spacer>(6, 1), std::make_shared<TextWidget>(labels[i], 13.0f)});
+        pair->setCrossAxisAlignment(CrossAxisAlignment::Center);
+        // Its name chooses it too.
+        row.push_back(std::make_shared<GestureDetectorWidget>(pair,
+            [group, i](float, float) { group->select(static_cast<int>(i)); }));
     }
     auto out = std::make_shared<FlexRow>(std::move(row));
     out->setCrossAxisAlignment(CrossAxisAlignment::Center);
     return out;
+}
+
+// A choice per line (names too long to sit side by side: devices): each circle and its name.
+static std::shared_ptr<Widget> radio_list(const std::shared_ptr<RadioGroupController>& group,
+                                          const std::vector<std::string>& labels) {
+    std::vector<std::shared_ptr<Widget>> rows{std::make_shared<Spacer>(1, 6)};
+    for (size_t i = 0; i < labels.size(); ++i) {
+        if (i) rows.push_back(std::make_shared<Spacer>(1, 8));
+        auto dot = std::make_shared<RadioButtonWidget>(group, static_cast<int>(i));
+        dot->setCursor(CursorShape::Pointer);
+        dot->setAccessibilityLabel(labels[i]);
+        auto row = std::make_shared<FlexRow>(std::vector<std::shared_ptr<Widget>>{
+            dot, std::make_shared<Spacer>(8, 1), std::make_shared<TextWidget>(labels[i], 13.0f)});
+        row->setCrossAxisAlignment(CrossAxisAlignment::Center);
+        // The whole line chooses it, its name as well as the circle.
+        rows.push_back(std::make_shared<GestureDetectorWidget>(row,
+            [group, i](float, float) { group->select(static_cast<int>(i)); }));
+    }
+    return std::make_shared<FlexColumn>(std::move(rows));
 }
 
 // The system this runs on: "FreeBSD 15.1-RELEASE-p5".
@@ -510,19 +535,28 @@ int main(int argc, char** argv) {
                     if (pg.valid_) got->push_back(pg.device_);
                     if (pg.valid_ && pg.has_more_ && page < 16 && f) { (*f)(page + 1); return; }
                     sink_col->clearChildren();
-                    for (const auto& d : *got)
-                        sink_col->addChild(std::make_shared<ButtonWidget>(
-                            std::string(d.name_) + ((d.is_default_ & 1u) ? "  " ICON_CHECK : ""),
-                            [weak, path = std::string(d.path_)] {
-                                if (!g_xbus) return;
-                                AudioDeviceRequest req{};
-                                std::strncpy(req.path_, path.c_str(), sizeof(req.path_) - 1);
-                                g_xbus->Call("com.freebsdx.Audio", static_cast<uint32_t>(AudioOpcode::SetDefaultSink),
-                                    {reinterpret_cast<const uint8_t*>(&req), sizeof(req)},
-                                    [weak](const XBusMessage&) { if (auto r = weak.lock()) (*r)(); });
-                            }));
-                    if (got->empty())
+                    if (got->empty()) {
                         sink_col->addChild(std::make_shared<TextWidget>("No output devices", 12.0f));
+                        return;
+                    }
+                    std::vector<std::string> names, paths;
+                    int now = -1;
+                    for (const auto& d : *got) {
+                        if (d.is_default_ & 1u) now = static_cast<int>(names.size());
+                        names.emplace_back(d.name_);
+                        paths.emplace_back(d.path_);
+                    }
+                    auto group = RadioGroupController::create();
+                    group->select(now);                   // (before anyone listens: it's what is)
+                    group->subscribe([weak, paths](int i) {
+                        if (!g_xbus || i < 0 || i >= static_cast<int>(paths.size())) return;
+                        AudioDeviceRequest req{};
+                        std::strncpy(req.path_, paths[i].c_str(), sizeof(req.path_) - 1);
+                        g_xbus->Call("com.freebsdx.Audio", static_cast<uint32_t>(AudioOpcode::SetDefaultSink),
+                            {reinterpret_cast<const uint8_t*>(&req), sizeof(req)},
+                            [weak](const XBusMessage&) { if (auto r = weak.lock()) (*r)(); });
+                    });
+                    sink_col->addChild(radio_list(group, names));
                 });
         };
         (*fetch)(0);
@@ -565,22 +599,28 @@ int main(int argc, char** argv) {
                             "No microphone (or the microphone is blocked in Privacy)", 12.0f));
                         return;
                     }
-                    bool any_chosen = false;
+                    // Automatic first, then each input; the chosen one (or Automatic) selected.
+                    std::vector<std::string> names{"Automatic"}, paths{""};
+                    int now = 0;
                     std::string in_use;
                     for (const auto& d : *got) {
-                        if (d.is_default_ & 2u) any_chosen = true;
+                        if (d.is_default_ & 2u) now = static_cast<int>(names.size());
                         if (d.is_default_ & 1u) in_use = d.name_;
+                        names.emplace_back(d.name_);
+                        paths.emplace_back(d.path_);
                     }
-                    input_col->addChild(std::make_shared<ButtonWidget>(
-                        std::string("Automatic") + (any_chosen ? "" : "  " ICON_CHECK),
-                        [choose] { choose(""); }));
-                    for (const auto& d : *got)
-                        input_col->addChild(std::make_shared<ButtonWidget>(
-                            std::string(d.name_) + ((d.is_default_ & 2u) ? "  " ICON_CHECK : ""),
-                            [choose, path = std::string(d.path_)] { choose(path); }));
-                    if (!any_chosen && !in_use.empty())
+                    auto group = RadioGroupController::create();
+                    group->select(now);
+                    group->subscribe([choose, paths](int i) {
+                        if (i >= 0 && i < static_cast<int>(paths.size())) choose(paths[i]);
+                    });
+                    input_col->addChild(radio_list(group, names));
+                    if (now == 0 && !in_use.empty()) {
+                        input_col->addChild(std::make_shared<Spacer>(1, 8));
+                        input_col->addChild(std::make_shared<TextWidget>("In use: " + in_use + ".", 12.0f));
                         input_col->addChild(std::make_shared<TextWidget>(
-                            "In use: " + in_use + ". A headset's microphone is used while it's connected.", 12.0f));
+                            "A headset's microphone is used while it's connected.", 12.0f));
+                    }
                 });
         };
         (*fetch)(0);
