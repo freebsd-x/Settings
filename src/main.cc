@@ -494,6 +494,39 @@ int main(int argc, char** argv) {
     tile_output
         ->setTitle(std::make_shared<TextWidget>("Output Device", 15.0f))
         .setSubtitle(sink_col);
+    // Every output (one a page: headphones while they play come after the built-in
+    // ones), filled on connect and whenever Audio says something changed.
+    auto refresh_outputs = std::make_shared<std::function<void()>>();
+    *refresh_outputs = [sink_col, weak = std::weak_ptr<std::function<void()>>(refresh_outputs)]() {
+        if (!g_xbus) return;
+        auto got = std::make_shared<std::vector<AudioDevice>>();
+        auto fetch = std::make_shared<std::function<void(uint32_t)>>();
+        *fetch = [sink_col, got, weak, wf = std::weak_ptr<std::function<void(uint32_t)>>(fetch)](uint32_t page) {
+            g_xbus->Call("com.freebsdx.Audio", static_cast<uint32_t>(AudioOpcode::ListSinks),
+                {reinterpret_cast<const uint8_t*>(&page), sizeof(page)},
+                [sink_col, got, weak, f = wf.lock(), page](const XBusMessage& resp) {   // (f: alive while a page is asked for)
+                    AudioDevicePage pg{};
+                    std::memcpy(&pg, resp.payload_, sizeof(pg));
+                    if (pg.valid_) got->push_back(pg.device_);
+                    if (pg.valid_ && pg.has_more_ && page < 16 && f) { (*f)(page + 1); return; }
+                    sink_col->clearChildren();
+                    for (const auto& d : *got)
+                        sink_col->addChild(std::make_shared<ButtonWidget>(
+                            std::string(d.name_) + ((d.is_default_ & 1u) ? "  " ICON_CHECK : ""),
+                            [weak, path = std::string(d.path_)] {
+                                if (!g_xbus) return;
+                                AudioDeviceRequest req{};
+                                std::strncpy(req.path_, path.c_str(), sizeof(req.path_) - 1);
+                                g_xbus->Call("com.freebsdx.Audio", static_cast<uint32_t>(AudioOpcode::SetDefaultSink),
+                                    {reinterpret_cast<const uint8_t*>(&req), sizeof(req)},
+                                    [weak](const XBusMessage&) { if (auto r = weak.lock()) (*r)(); });
+                            }));
+                    if (got->empty())
+                        sink_col->addChild(std::make_shared<TextWidget>("No output devices", 12.0f));
+                });
+        };
+        (*fetch)(0);
+    };
 
     // Microphone: which input recordings come from. Automatic (a headset's while it's
     // connected, else the built-in one), or one chosen. Filled from ListSources on
@@ -1261,7 +1294,7 @@ int main(int argc, char** argv) {
          brightness_slider, bt_sw, bt_device_col,
          wifi_status_label, wifi_sw, rebuild_network_list,
          vpn_status_label, vpn_sw, vpn_import_input,
-         volume_slider, mute_sw, sink_col, sink_label, stream_col, refresh_inputs,
+         volume_slider, mute_sw, sink_col, sink_label, stream_col, refresh_inputs, refresh_outputs,
          lock_group, lock_policy, lock_bg_group, off_group,
          profile_group, cpu_freq_label, seats_label,
          wallpaper_path_input, wallpaper_fit, wp_chooser_req, dev_capture_sw, sticks_sw,
@@ -1392,34 +1425,7 @@ int main(int argc, char** argv) {
                     mute_sw->setValue(vs.muted_ != 0);
                 });
 
-            // Populate output device list (page 0).
-            g_xbus->Call("com.freebsdx.Audio",
-                static_cast<uint32_t>(AudioOpcode::ListSinks),
-                {},
-                [sink_col, sink_label](const XBusMessage& resp) {
-                    AudioDevicePage pg{};
-                    std::memcpy(&pg, resp.payload_, sizeof(pg));
-                    sink_col->clearChildren();
-                    if (pg.valid_) {
-                        auto btn = std::make_shared<ButtonWidget>(
-                            std::string(pg.device_.name_) +
-                            (pg.device_.is_default_ ? "  " ICON_CHECK : ""),
-                            [dev = pg.device_]() {
-                                if (!g_xbus) return;
-                                AudioDeviceRequest req{};
-                                std::strncpy(req.path_, dev.path_, sizeof(req.path_) - 1);
-                                g_xbus->Call("com.freebsdx.Audio",
-                                    static_cast<uint32_t>(AudioOpcode::SetDefaultSink),
-                                    {reinterpret_cast<const uint8_t*>(&req), sizeof(req)},
-                                    [](const XBusMessage&) {});
-                            });
-                        sink_col->addChild(btn);
-                    }
-                    if (!pg.valid_ || pg.total_ == 0)
-                        sink_col->addChild(
-                            std::make_shared<TextWidget>("No output devices", 12.0f));
-                });
-
+            (*refresh_outputs)();
             (*refresh_inputs)();
 
             // Load page 0 of active streams.
@@ -1430,7 +1436,7 @@ int main(int argc, char** argv) {
 
             // Subscribe to broadcasts: VolumeChanged, VpnChanged, NetworkChanged,
             // ProfileChanged, RemoteDesktop StatusChanged — all handled in one callback.
-            g_xbus->OnBroadcast([volume_slider, mute_sw, rebuild_streams, refresh_inputs,
+            g_xbus->OnBroadcast([volume_slider, mute_sw, rebuild_streams, refresh_inputs, refresh_outputs,
                                   vpn_status_label, vpn_sw,
                                   wifi_status_label, wifi_sw, rebuild_network_list,
                                   profile_group, cpu_freq_label,
@@ -1499,6 +1505,7 @@ int main(int argc, char** argv) {
                     volume_slider->setValue(static_cast<float>(vs.volume_) / 100.0f);
                     mute_sw->setValue(vs.muted_ != 0);
                     (*refresh_inputs)();   // (an input came or went, or one was chosen)
+                    (*refresh_outputs)();  // (headphones began or stopped playing, or one was chosen)
                     if (g_xbus) {
                         uint32_t pg0 = 0;
                         g_xbus->Call("com.freebsdx.Audio",
