@@ -842,7 +842,7 @@ int main(int argc, char** argv) {
 
 
     // ── Developer access ───────────────────────────────────────────────────
-    // fbx-screenshot, a command that captures the screen for whoever works in a
+    // xscreenshot, a command that captures the screen for whoever works in a
     // terminal (or a coding agent there): off until turned on here, as USB
     // debugging is on a phone. Each capture is announced; the lock screen and the
     // login screen are never captured (the compositor's dev_capture.h).
@@ -852,7 +852,7 @@ int main(int argc, char** argv) {
     auto tile_dev_capture = std::make_shared<ListTileWidget>();
     tile_dev_capture
         ->setTitle(std::make_shared<TextWidget>("Screen Capture from the Terminal", 15.0f))
-        .setSubtitle(std::make_shared<TextWidget>("fbx-screenshot may save what's on the screen. Each capture is shown.", 12.0f))
+        .setSubtitle(std::make_shared<TextWidget>("xscreenshot may save what's on the screen. Each capture is shown.", 12.0f))
         .setTrailing(dev_capture_sw);
     // ── USB sticks and cards ───────────────────────────────────────────────
     auto sticks_sw = std::make_shared<SwitchWidget>(false, [](bool on) { cfg_set("sticks.open", on ? "1" : "0"); });
