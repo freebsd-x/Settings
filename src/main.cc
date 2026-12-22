@@ -7,6 +7,7 @@
 #include "accounts.h"
 #include "multitasking.h"
 #include "moved.h"
+#include "installed.h"
 #include "shared/protocol.h"
 #include <sys/utsname.h>
 #include <algorithm>
@@ -1192,6 +1193,7 @@ int main(int argc, char** argv) {
 
     // ── The pages ──────────────────────────────────────────────────────────
     static settings::Moved moved;
+    static settings::Installed installed;
     static settings::Advanced advanced;
     static settings::Accounts accounts;
     static settings::Multitasking multitasking;
@@ -1218,7 +1220,7 @@ int main(int argc, char** argv) {
         with(moved.mouse(), advanced.gestures()),
         with(with(moved.keyboard(), advanced.replacements()), advanced.keyLight()),
         moved.time(),
-        {"apps", ICON_APPS, "Apps", and_then(and_then(moved.apps(), advanced.apps()), {{"", {{"reset", tile_reset}}}})},
+        {"apps", ICON_APPS, "Apps", and_then(and_then(and_then({installed.section()}, moved.apps()), advanced.apps()), {{"", {{"reset", tile_reset}}}})},
         accounts.page(),
         {"permissions", ICON_SHIELD, "App Permissions", and_then(and_then(moved.permissions(), {{"Files and Screen", {{"folders", tile_folders}, {"developer", tile_dev_capture}}}}), advanced.privacy())},
         {"storage", ICON_DRIVE, "Storage", {moved.storage(), {"USB Sticks and Cards", {{"sticks", tile_sticks}}}, advanced.clearing()}},
@@ -1357,6 +1359,7 @@ int main(int argc, char** argv) {
             g_xbus = settings::g_bus = &xbus;
             XApplication::setTitle(fbx::xkit::tr("Settings"));
             moved.start(frame);
+            installed.start(frame);
             advanced.start(frame);
             accounts.start(frame);
             multitasking.start();
@@ -1499,6 +1502,7 @@ int main(int argc, char** argv) {
                                   wp_chooser_req, a11y_show,
                                   a11y_text_seg, scale_seg, nightshift_sw](const XBusMessage& bcast) {
                 moved.heard(bcast);
+                installed.heard(bcast);
                 advanced.heard(bcast);
                 accounts.heard(bcast);
                 std::string svc(bcast.service_name_);
