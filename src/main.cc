@@ -93,9 +93,9 @@ static std::shared_ptr<Widget> radio_row(const std::shared_ptr<RadioGroupControl
         if (i) row.push_back(std::make_shared<Spacer>(14, 1));
         auto dot = std::make_shared<RadioButtonWidget>(group, static_cast<int>(i));
         dot->setCursor(CursorShape::Pointer);     // (a hand over it, and Tab reaches it)
-        dot->setAccessibilityLabel(labels[i]);
+        dot->setAccessibilityLabel(fbx::xkit::tr(labels[i]));
         auto pair = std::make_shared<FlexRow>(std::vector<std::shared_ptr<Widget>>{
-            dot, std::make_shared<Spacer>(6, 1), std::make_shared<TextWidget>(labels[i], 13.0f)});
+            dot, std::make_shared<Spacer>(6, 1), std::make_shared<TextWidget>(fbx::xkit::tr(labels[i]), 13.0f)});
         pair->setCrossAxisAlignment(CrossAxisAlignment::Center);
         // Its name chooses it too.
         row.push_back(std::make_shared<GestureDetectorWidget>(pair,
@@ -116,7 +116,7 @@ static std::shared_ptr<Widget> radio_list(const std::shared_ptr<RadioGroupContro
         if (i) rows.push_back(std::make_shared<Spacer>(1, 8));
         auto dot = std::make_shared<RadioButtonWidget>(group, static_cast<int>(i));
         dot->setCursor(CursorShape::Pointer);
-        dot->setAccessibilityLabel(labels[i]);
+        dot->setAccessibilityLabel(fbx::xkit::tr(labels[i]));
         std::vector<std::shared_ptr<Widget>> parts{dot, std::make_shared<Spacer>(8, 1)};
         if (i < icons.size() && !icons[i].empty()) {
             auto icon = std::make_shared<TextWidget>(icons[i], 14.0f);
@@ -124,7 +124,7 @@ static std::shared_ptr<Widget> radio_list(const std::shared_ptr<RadioGroupContro
             parts.push_back(icon);
             parts.push_back(std::make_shared<Spacer>(6, 1));
         }
-        parts.push_back(std::make_shared<TextWidget>(labels[i], 13.0f));
+        parts.push_back(std::make_shared<TextWidget>(fbx::xkit::tr(labels[i]), 13.0f));
         auto row = std::make_shared<FlexRow>(std::move(parts));
         row->setCrossAxisAlignment(CrossAxisAlignment::Center);
         // The whole line chooses it, its name as well as the circle.
@@ -286,14 +286,14 @@ int main(int argc, char** argv) {
 
     auto a11y_tile = [](const char* title, const char* what, std::shared_ptr<Widget> sw) {
         auto t = std::make_shared<ListTileWidget>();
-        t->setTitle(std::make_shared<TextWidget>(title, 15.0f))
-          .setSubtitle(std::make_shared<TextWidget>(what, 12.0f))
+        t->setTitle(std::make_shared<TextWidget>(fbx::xkit::tr(title), 15.0f))
+          .setSubtitle(std::make_shared<TextWidget>(fbx::xkit::tr(what), 12.0f))
           .setTrailing(std::move(sw));
         return t;
     };
     auto a11y_choice = [](const char* title, std::shared_ptr<Widget> seg) {
         auto t = std::make_shared<ListTileWidget>();
-        t->setTitle(std::make_shared<TextWidget>(title, 15.0f)).setSubtitle(std::move(seg));
+        t->setTitle(std::make_shared<TextWidget>(fbx::xkit::tr(title), 15.0f)).setSubtitle(std::move(seg));
         return t;
     };
     const std::vector<settings::Row> accessibility{
@@ -632,9 +632,9 @@ int main(int argc, char** argv) {
                     input_col->addChild(radio_list(group, names, icons));
                     if (now == 0 && !in_use.empty()) {
                         input_col->addChild(std::make_shared<Spacer>(1, 8));
-                        input_col->addChild(std::make_shared<TextWidget>("In use: " + in_use + ".", 12.0f));
+                        input_col->addChild(std::make_shared<TextWidget>(fbx::xkit::trf("In use: {0}.", {fbx::xkit::tr(in_use)}), 12.0f));
                         input_col->addChild(std::make_shared<TextWidget>(
-                            "A headset's microphone is used while it's connected.", 12.0f));
+                            fbx::xkit::tr("A headset's microphone is used while it's connected."), 12.0f));
                     }
                 });
         };
@@ -874,7 +874,7 @@ int main(int argc, char** argv) {
     // were). It asks first; the note then says it's done.
     auto reset_row = std::make_shared<FlexColumn>();
     auto reset_note = std::make_shared<TextWidget>(
-        "Puts back every app's own settings, window size and place. Your files, notes and contacts stay.", 12.0f);
+        fbx::xkit::tr("Puts back every app's own settings, window size and place. Your files, notes and contacts stay."), 12.0f);
     auto reset_btn = std::make_shared<ButtonWidget>(fbx::xkit::tr("Reset App Settings"), [reset_row, reset_note]() {
         reset_row->clearChildren();
         auto go = std::make_shared<ButtonWidget>(fbx::xkit::tr("Reset Them"), [reset_row, reset_note]() {
@@ -918,7 +918,7 @@ int main(int argc, char** argv) {
                              {reinterpret_cast<const uint8_t*>(&r), sizeof(r)}, [](const XBusMessage&) { if (g_load_folders) g_load_folders(); });
             });
             stop->setPadding(10);
-            stop->setAccessibilityLabel("Take the folder back from " + name);
+            stop->setAccessibilityLabel(fbx::xkit::trf("Take the folder back from {0}", {name}));
             folder_col->addChild(std::make_shared<Spacer>(1, 8));
             folder_col->addChild(text);
             folder_col->addChild(std::make_shared<Spacer>(1, 4));
@@ -981,7 +981,7 @@ int main(int argc, char** argv) {
         st->setWidth(150.0f);
         st->setFormatter([](float v) {
             int idx = static_cast<int>(v);
-            return std::string(kSleepLabels[idx >= 0 && idx < 5 ? idx : 0]);
+            return fbx::xkit::tr(kSleepLabels[idx >= 0 && idx < 5 ? idx : 0]);
         });
         return st;
     };
@@ -1169,8 +1169,8 @@ int main(int argc, char** argv) {
     };
     // A desktop computer: one of each, named as before.
     g_power_rows = [sleep_title, off_title](bool desktop) {
-        sleep_title->setText(desktop ? "Sleep After" : "Sleep After, Plugged In");
-        off_title->setText(desktop ? "Turn Screen Off After" : "Turn Screen Off After, Plugged In");
+        sleep_title->setText(desktop ? fbx::xkit::tr("Sleep After") : fbx::xkit::tr("Sleep After, Plugged In"));
+        off_title->setText(desktop ? fbx::xkit::tr("Turn Screen Off After") : fbx::xkit::tr("Turn Screen Off After, Plugged In"));
     };
 
     auto tile_lock_timeout = std::make_shared<ListTileWidget>();
@@ -1329,9 +1329,9 @@ int main(int argc, char** argv) {
         if (*asked) answer_asker(*asker, false);           // a new question: the one before is a no
         *asked = [act] { if (g_xbus) act(); };
         *asker = reply;
-        ask_text->setText("Another app asks Settings to " + doing + ".");
+        ask_text->setText(fbx::xkit::trf("Another app asks Settings to {0}.", {fbx::xkit::tr(doing)}));
         if (ask_slot->childCount() == 0) ask_slot->addChild(ask_row);
-        XApplication::announce("Another app asks Settings to " + doing);
+        XApplication::announce(fbx::xkit::trf("Another app asks Settings to {0}.", {fbx::xkit::tr(doing)}));
         XApplication::requestFrame();
     };
     XApplication::setOnOpen([](const std::string& what) {
@@ -1755,7 +1755,7 @@ int main(int argc, char** argv) {
                         else if (ps.battery_state_ == 2) txt += ps.battery_life_ >= 99 ? " — Full" : " — Plugged in, not charging";
                         else if (ps.critical_)           txt += " — Nearly empty: plug in now";
                         else if (ps.time_remaining_ != 0xFFFFFFFFu)
-                            txt += " — " + hm(ps.time_remaining_) + " left";
+                            txt += " — " + fbx::xkit::trf("{0} left", {hm(ps.time_remaining_)});
                         txt += ps.on_ac_ ? "  (Plugged in)" : "  (On battery)";
                     }
                     battery_label->setText(txt);

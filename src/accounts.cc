@@ -102,16 +102,18 @@ bool exists(const std::string& p) {
 std::shared_ptr<TextInputWidget> field(const std::string& hint, bool password, float w = 260) {
     auto f = std::make_shared<TextInputWidget>();
     boxed(*f);
-    f->setPlaceholder(hint);
+    f->setPlaceholder(fbx::xkit::tr(hint));
     f->setPasswordMode(password);
     f->setFixedSize(w, 34);
-    f->setAccessibilityLabel(hint);
+    f->setAccessibilityLabel(fbx::xkit::tr(hint));
     return f;
 }
 
 std::shared_ptr<ButtonWidget> button(const std::string& label, std::function<void()> go, float w = 0) {
-    auto b = std::make_shared<ButtonWidget>(label, std::move(go));
-    b->setFixedSize(w > 0 ? w : 24.0f + 8.0f * static_cast<float>(label.size()), 34);
+    // (As wide as its words in the desktop's language: a Korean letter is three bytes.)
+    const std::string shown = fbx::xkit::tr(label);
+    auto b = std::make_shared<ButtonWidget>(shown, std::move(go));
+    b->setFixedSize(w > 0 ? w : 28.0f + fbx::xrender::FontManager::measureText(shown, 14.0f * fbx::xkit::textScale()), 34);
     return b;
 }
 
@@ -190,7 +192,7 @@ W Accounts::pictureOf(const std::string& path, const std::string& name, float si
             img->setFitMode(ImageFitMode::Cover);
             img->setFixedSize(size, size);
             img->setBorderRadius(size / 2);
-            img->setAccessibilityLabel(name + "'s picture");
+            img->setAccessibilityLabel(fbx::xkit::trf("{0}'s picture", {name}));
             return img;
         }
     } else if (!inKept(path) && exists(path)) {
@@ -198,7 +200,7 @@ W Accounts::pictureOf(const std::string& path, const std::string& name, float si
         img->setFitMode(ImageFitMode::Cover);
         img->setFixedSize(size, size);
         img->setBorderRadius(size / 2);
-        img->setAccessibilityLabel(name + "'s picture");
+        img->setAccessibilityLabel(fbx::xkit::trf("{0}'s picture", {name}));
         return img;
     }
     return fbx::xkit::signin::picture(name.empty() ? "?" : name, size);
@@ -236,7 +238,7 @@ Page Accounts::page() {
         tap->setPadding(2);
         tap->setBorderRadius(26);
         tap->setBackgroundColor(Color{0, 0, 0, 0});
-        tap->setAccessibilityLabel(std::string("Use the ") + d + " picture");
+        tap->setAccessibilityLabel(fbx::xkit::trf("Use the {0} picture", {fbx::xkit::tr(d)}));
         drawings.push_back(tap);
     }
     auto browse = button("Browse…", [this] {
@@ -322,7 +324,7 @@ void Accounts::showMe(const AccountPerson& me) {
     me_row_->clearChildren();
     me_row_->addChild(pictureOf(myPicture(), name, 72));
     me_name_->setText(name);
-    me_kind_->setText(std::string(me.admin_ ? "Administrator" : "Standard user") + " · " + str(me.login_));
+    me_kind_->setText(std::string(me.admin_ ? fbx::xkit::tr("Administrator") : fbx::xkit::tr("Standard user")) + " · " + str(me.login_));
     me_row_->addChild(column({me_name_, me_kind_}, 4));
     if (name_->text().empty()) name_->setText(str(me.full_name_));
     add_form_->setVisibility(me.admin_ != 0);
@@ -346,13 +348,13 @@ void Accounts::loadPeople(uint32_t page) {
             const std::string login = str(p.login_), name = str(p.full_name_).empty() ? login : str(p.full_name_);
             const std::string pic = p.me_ ? myPicture() : (p.has_picture_ ? facesKept() + "/" + login : "");
             Widgets row{pictureOf(pic, name, 40),
-                        column({text(name + (p.me_ ? " (you)" : ""), 15.0f),
+                        column({text(p.me_ ? fbx::xkit::trf("{0} (you)", {name}) : name, 15.0f),
                                 text(std::string(p.admin_ ? "Administrator" : "Standard user") + " · " + login, 12.0f)}, 2),
                         std::make_shared<Spacer>(0, 1)};
             row.back()->setFlexGrow(1);
             if (me_.admin_ && !p.me_) {
                 auto remove = button("Remove", [this, login, name] { removePerson(login, name); }, 90);
-                remove->setAccessibilityLabel("Remove " + name);
+                remove->setAccessibilityLabel(fbx::xkit::trf("Remove {0}", {name}));
                 row.push_back(remove);
             }
             auto r = line(row, 12);
@@ -427,7 +429,7 @@ void Accounts::removePerson(const std::string& login, const std::string& name) {
             say(people_says_, res == 0 ? "Removed " + name + "." : why(res));
         });
     };
-    Dialog::show("Remove " + name + "?",
+    Dialog::show(fbx::xkit::trf("Remove {0}?", {name}),
                  "They won't be able to sign in any more. Their files can be kept, in /home/" + login + ", or deleted.",
                  {{"Cancel", nullptr},
                   {"Keep Their Files", [go] { go(false); }},

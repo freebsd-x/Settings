@@ -5,6 +5,7 @@
 #include "xkit/widget.h"
 #include "xkit/xbus_client.h"
 #include <cstring>
+#include <format>
 #include <functional>
 #include <memory>
 #include <string>
@@ -26,6 +27,13 @@ struct Page { std::string id, icon, title; std::vector<Section> sections; };
 // (Settings' words are given in English: shown in the desktop's language. What isn't in
 // the catalog, as a name or a number, is shown as it is.)
 inline std::shared_ptr<TextWidget> text(const std::string& s, float size = 13.0f) { return std::make_shared<TextWidget>(fbx::xkit::tr(s), size); }
+// std::format in the desktop's language: the catalog's "{} free of {}" (its {} in its own
+// order, as {0} {1}), or the English if the translation were broken.
+template <class... A>
+std::string trFormat(std::string_view english, const A&... a) {
+    try { return std::vformat(fbx::xkit::tr(english), std::make_format_args(a...)); }
+    catch (const std::format_error&) { return std::vformat(english, std::make_format_args(a...)); }
+}
 // A text field on a card: a box of its own, darker (lighter) than the card it's on,
 // or it can't be seen there.
 inline void boxed(TextInputWidget& f) {

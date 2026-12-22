@@ -1,5 +1,6 @@
 #include "advanced.h"
 #include "xkit/translator.h"
+#include "xkit/local_time.h"
 #include "shared/icons.h"
 #include "xkit/application.h"
 #include "xkit/dialog.h"
@@ -16,27 +17,29 @@ using namespace fbx::shared;
 namespace {
 
 std::shared_ptr<ButtonWidget> button(const std::string& what, std::function<void()> go, const std::string& says = "") {
-    auto b = std::make_shared<ButtonWidget>(what, std::move(go));
+    auto b = std::make_shared<ButtonWidget>(fbx::xkit::tr(what), std::move(go));
     b->setPadding(8);
-    if (!says.empty()) b->setAccessibilityLabel(says);
+    if (!says.empty()) b->setAccessibilityLabel(fbx::xkit::tr(says));
     return b;
 }
 std::shared_ptr<TextInputWidget> field(const std::string& holds, float w) {
     auto f = std::make_shared<TextInputWidget>();
     boxed(*f);
-    f->setPlaceholder(holds);
-    f->setAccessibilityLabel(holds);
+    f->setPlaceholder(fbx::xkit::tr(holds));
+    f->setAccessibilityLabel(fbx::xkit::tr(holds));
     f->setFixedSize(w, 36);
     return f;
 }
 // What can't be taken back is asked about.
 std::function<void()> asks(std::string title, std::string message, std::string yes, std::function<void()> go) {
-    return [=] { Dialog::confirm(title, message, yes, go); };
+    // (In the desktop's language: words joined with a name come already translated, trf.)
+    return [=] { Dialog::confirm(fbx::xkit::tr(title), fbx::xkit::tr(message), fbx::xkit::tr(yes), go); };
 }
 std::string when(std::time_t t) {
     if (t <= 0) return "";
     std::tm tm{};
     char s[64]{};
+    if (::localtime_r(&t, &tm) && fbx::xkit::korean()) return fbx::xkit::localTime(tm, "", fbx::xkit::kMonthDay | fbx::xkit::kClock, XApplication::hour12());
     if (::localtime_r(&t, &tm)) std::strftime(s, sizeof(s), XApplication::hour12() ? "%e %b, %l:%M %p" : "%e %b, %H:%M", &tm);
     return s;
 }
@@ -45,10 +48,12 @@ std::string joined(std::initializer_list<std::string> parts) {
     for (const auto& p : parts) if (!p.empty()) s += (s.empty() ? "" : "  ·  ") + p;
     return s;
 }
-std::string minutes(uint32_t m) { return m < 60 ? std::format("{} min", m) : m % 60 ? std::format("{} h {} min", m / 60, m % 60) : std::format("{} h", m / 60); }
+std::string minutes(uint32_t m) { return m < 60 ? trFormat("{} min", m) : m % 60 ? trFormat("{} h {} min", m / 60, m % 60) : trFormat("{} h", m / 60); }
 std::vector<std::string> hours() {
     std::vector<std::string> v;
-    for (int h = 0; h < 24; ++h) v.push_back(XApplication::hour12() ? std::format("{} {}", (h + 11) % 12 + 1, h < 12 ? "AM" : "PM") : std::format("{:02}:00", h));
+    for (int h = 0; h < 24; ++h) v.push_back(!XApplication::hour12() ? std::format("{:02}:00", h)
+                                              : fbx::xkit::korean() ? std::format("{} {}시", h < 12 ? "오전" : "오후", (h + 11) % 12 + 1)
+                                              : std::format("{} {}", (h + 11) % 12 + 1, h < 12 ? "AM" : "PM"));
     return v;
 }
 // Commas part a list of names in one setting.
@@ -83,11 +88,11 @@ W Advanced::listed(const std::string& id, const std::string& title, const std::s
     l.show = button("Show", [this, id] {
         List& now = lists_[id];
         now.open = !now.open;
-        now.show->setText(now.open ? "Hide" : "Show");
+        now.show->setText(fbx::xkit::tr(now.open ? "Hide" : "Show"));
         if (now.open) reload(id);
         else { ++now.asked; now.rows->clearChildren(); }
         XApplication::requestFrame();
-    }, "Show " + title);
+    }, fbx::xkit::trf("Show {0}", {fbx::xkit::tr(title)}));
     auto c = std::make_shared<FlexColumn>(Widgets{tile(title, what, l.show), l.rows});
     c->setCrossAxisAlignment(CrossAxisAlignment::Stretch);
     return c;
@@ -116,7 +121,7 @@ void Advanced::pages(const std::string& id, const char* service, Op op, Each eac
         const auto p = as<P>(m);
         each(p, l);
         if (p.has_more_ && page + 1 < most) return pages<P>(id, service, op, each, most, page + 1);
-        if (p.has_more_) add(l, tile(std::format("There are {} in all.", p.total_), ""));
+        if (p.has_more_) add(l, tile(trFormat("There are {} in all.", p.total_), ""));
         if (!l.shown) { l.rows->clearChildren(); l.rows->addChild(tile(l.none, "")); }
         XApplication::requestFrame();
     });
@@ -209,9 +214,9 @@ Page Advanced::page() {
         pages<WakeOnLanPage>("wake", "WakeOnLan", WakeOnLanOpcode::ListTargets, [this](const WakeOnLanPage& p, List& l) {
             if (!p.valid_) return;
             const std::string name = str(p.name_), mac = str(p.mac_);
-            add(l, tile(name, mac, line({button("Wake", [mac] { WakeOnLanRequest r{}; put(r.mac_, mac); call("WakeOnLan", WakeOnLanOpcode::Send, r); }, "Wake " + name),
+            add(l, tile(name, mac, line({button("Wake", [mac] { WakeOnLanRequest r{}; put(r.mac_, mac); call("WakeOnLan", WakeOnLanOpcode::Send, r); }, fbx::xkit::trf("Wake {0}", {name})),
                                          button(ICON_CLOSE, [this, name] { WakeOnLanRemoveRequest r{}; put(r.name_, name);
-                                             call("WakeOnLan", WakeOnLanOpcode::RemoveTarget, r, [this](const XBusMessage&) { reload("wake"); }); }, "Remove " + name)})));
+                                             call("WakeOnLan", WakeOnLanOpcode::RemoveTarget, r, [this](const XBusMessage&) { reload("wake"); }); }, fbx::xkit::trf("Remove {0}", {name}))})));
         });
     }, true);
 
@@ -222,10 +227,10 @@ Page Advanced::page() {
             const bool on = str(e.state_) == "running";
             ServiceRequest r{};
             put(r.name_, name);
-            auto b = on ? button("Stop", asks("Stop " + name + "?", "What needs it stops working until it's started again, or the computer is restarted.", "Stop",
+            auto b = on ? button("Stop", asks(fbx::xkit::trf("Stop {0}?", {name}), "What needs it stops working until it's started again, or the computer is restarted.", "Stop",
                                               [r] { call("Services", ServiceOpcode::StopService, r); }), "Stop " + name)
-                        : button("Start", [r] { call("Services", ServiceOpcode::StartService, r); }, "Start " + name);
-            add(l, tile(name, on ? std::format("Running (process {})", e.pid_) : "Not running", b));
+                        : button("Start", [r] { call("Services", ServiceOpcode::StartService, r); }, fbx::xkit::trf("Start {0}", {name}));
+            add(l, tile(name, on ? trFormat("Running (process {})", e.pid_) : "Not running", b));
         });
     });
     auto boots = listed("boots", "Boot environments", "Copies of the system to start from", "None.", [this] {
@@ -234,11 +239,11 @@ Page Advanced::page() {
             BeActionRequest r{};
             put(r.name_, name);
             auto what = line({});
-            if (!e.next_boot_) what->addChild(button("Use Next", asks("Start from " + name + "?", "The next time the computer starts, it starts from this copy. What's running now stays as it is.", "Use Next",
+            if (!e.next_boot_) what->addChild(button("Use Next", asks(fbx::xkit::trf("Start from {0}?", {name}), "The next time the computer starts, it starts from this copy. What's running now stays as it is.", "Use Next",
                                                                       [r] { call("BootEnv", BeOpcode::ActivateBE, r); }), "Use " + name + " next time"));
-            if (!e.next_boot_ && !e.active_) what->addChild(button("Delete", asks("Delete " + name + "?", "This copy of the system is gone then. It can't be undone.", "Delete",
+            if (!e.next_boot_ && !e.active_) what->addChild(button("Delete", asks(fbx::xkit::trf("Delete {0}?", {name}), "This copy of the system is gone then. It can't be undone.", "Delete",
                                                                                   [r] { call("BootEnv", BeOpcode::DeleteBE, r); }), "Delete " + name));
-            add(l, tile(name, joined({str(e.created_), e.active_ ? "In use now" : "", e.next_boot_ ? "Used next time" : ""}), what));
+            add(l, tile(name, joined({str(e.created_), e.active_ ? fbx::xkit::tr("In use now") : "", e.next_boot_ ? fbx::xkit::tr("Used next time") : ""}), what));
         });
     });
     auto modules = listed("modules", "Kernel modules", "Drivers and other parts of the system's core", "None.", [this] {
@@ -246,7 +251,7 @@ Page Advanced::page() {
             const std::string name = str(e.name_);
             KmodUnloadRequest r{};
             put(r.name_, name);
-            add(l, tile(name, std::format("{} KB", e.size_kb_), e.refs_ ? nullptr : button("Unload", asks("Unload " + name + "?", "What it drives stops working until the computer is restarted.", "Unload",
+            add(l, tile(name, std::format("{} KB", e.size_kb_), e.refs_ ? nullptr : button("Unload", asks(fbx::xkit::trf("Unload {0}?", {name}), "What it drives stops working until the computer is restarted.", "Unload",
                                                                                                          [r] { call("KernelModules", KmodOpcode::UnloadModule, r); }), "Unload " + name)));
         }, 120);
     });
@@ -255,7 +260,7 @@ Page Advanced::page() {
             const std::string name = str(e.hostname_);
             JailStopRequest r{};
             r.jid_ = e.jid_;
-            add(l, tile(name, str(e.ip_), button("Stop", asks("Stop " + name + "?", "All the programs in it are ended.", "Stop", [r] { call("Jails", JailOpcode::StopJail, r); }), "Stop " + name)));
+            add(l, tile(name, str(e.ip_), button("Stop", asks(fbx::xkit::trf("Stop {0}?", {name}), "All the programs in it are ended.", "Stop", [r] { call("Jails", JailOpcode::StopJail, r); }), fbx::xkit::trf("Stop {0}", {name}))));
         });
     });
     auto cron = listed("cron", "Timed commands", "What runs by itself at certain times (your crontab)", "None.", [this] {
@@ -265,7 +270,7 @@ Page Advanced::page() {
             on->setAccessibilityLabel(what);
             CronRunRequest r{};
             r.job_id_ = e.job_id_;
-            add(l, tile(what, str(e.schedule_), line({button("Run Now", [r] { call("CronJobs", CronOpcode::RunNow, r); }, "Run " + what + " now"), on})));
+            add(l, tile(what, str(e.schedule_), line({button("Run Now", [r] { call("CronJobs", CronOpcode::RunNow, r); }, fbx::xkit::trf("Run {0} now", {what})), on})));
         });
     });
     auto keys = listed("sshkeys", "Keys for remote login", "Who may log in without a password", "None.", [this] {
@@ -273,8 +278,8 @@ Page Advanced::page() {
             const std::string name = e.comment_[0] ? str(e.comment_) : "A key without a name";
             SshKeyRemoveRequest r{};
             r.key_id_ = e.key_id_;
-            add(l, tile(name, str(e.algo_), button("Remove", asks("Remove this key?", "Whoever has “" + name + "” can't log in with it any more.", "Remove",
-                                                                  [r] { call("SshKeys", SshKeyOpcode::RemoveKey, r); }), "Remove " + name)));
+            add(l, tile(name, str(e.algo_), button("Remove", asks("Remove this key?", fbx::xkit::trf("Whoever has “{0}” can't log in with it any more.", {name}), "Remove",
+                                                                  [r] { call("SshKeys", SshKeyOpcode::RemoveKey, r); }), fbx::xkit::trf("Remove {0}", {name}))));
         });
     });
     auto env_name = field("Name", 160), env_value = field("Value", 260);
@@ -291,14 +296,14 @@ Page Advanced::page() {
         entries<EnvVarPage>("env", "EnvVars", EnvVarOpcode::ListVars, [](const EnvVarEntry& e, List& l) {
             EnvUnsetRequest r{};
             put(r.key_, str(e.key_));
-            add(l, tile(str(e.key_), str(e.value_), e.readonly_ ? nullptr : button("Remove", [r] { call("EnvVars", EnvVarOpcode::UnsetVar, r); }, "Remove " + str(e.key_))));
+            add(l, tile(str(e.key_), str(e.value_), e.readonly_ ? nullptr : button("Remove", [r] { call("EnvVars", EnvVarOpcode::UnsetVar, r); }, fbx::xkit::trf("Remove {0}", {str(e.key_)}))));
         });
     });
 
     // Looking for problems
     auto log = listed("log", "System log", "What the system wrote last", "Nothing that you may read.", [this] {
         pages<SysLogPageFlat>("log", "SysLog", SysLogOpcode::GetEntries, [](const SysLogPageFlat& p, List& l) {
-            if (p.valid_) add(l, tile(str(p.message_), joined({when(p.timestamp_), str(p.facility_), p.level_ <= 3 ? "Error" : p.level_ == 4 ? "Warning" : ""})));
+            if (p.valid_) add(l, tile(str(p.message_), joined({when(p.timestamp_), str(p.facility_), p.level_ <= 3 ? fbx::xkit::tr("Error") : p.level_ == 4 ? fbx::xkit::tr("Warning") : ""})));
         }, 100);
     });
     auto crashes = listed("crashes", "Crash reports", "Programs that stopped by themselves", "None.", [this] {
@@ -306,12 +311,12 @@ Page Advanced::page() {
             CrashDeleteRequest r{};
             r.report_id_ = e.report_id_;
             add(l, tile(str(e.app_), joined({str(e.signal_), when(static_cast<std::time_t>(e.timestamp_))}),
-                        button("Delete", [this, r] { call("CrashReporter", CrashOpcode::DeleteReport, r); XApplication::post([this] { reload("crashes"); }); }, "Delete the report of " + str(e.app_))));
+                        button("Delete", [this, r] { call("CrashReporter", CrashOpcode::DeleteReport, r); XApplication::post([this] { reload("crashes"); }); }, fbx::xkit::trf("Delete the report of {0}", {str(e.app_)}))));
         });
     });
     auto logins = listed("logins", "Security events", "Who logged in, and who tried to", "None.", [this] {
         entries<SecurityEventPage>("logins", "Security", SecurityOpcode::ListEvents, [](const SecurityEvent& e, List& l) {
-            add(l, tile(str(e.user_).empty() ? str(e.type_) : str(e.user_), joined({e.success_ ? "Let in" : "Refused", str(e.type_), str(e.source_), when(static_cast<std::time_t>(e.timestamp_))})));
+            add(l, tile(str(e.user_).empty() ? str(e.type_) : str(e.user_), joined({e.success_ ? fbx::xkit::tr("Let in") : fbx::xkit::tr("Refused"), str(e.type_), str(e.source_), when(static_cast<std::time_t>(e.timestamp_))})));
         });
     });
     auto sessions = listed("sessions", "Logged in now", "At this computer or from another", "Nobody.", [this] {
@@ -320,27 +325,27 @@ Page Advanced::page() {
             SessionKillRequest r{};
             r.session_id_ = e.session_id_;
             add(l, tile(who, joined({str(e.type_), str(e.source_), when(static_cast<std::time_t>(e.login_time_))}),
-                        str(e.type_) == "graphical" ? nullptr : button("End", asks("End this login of " + who + "?", "The programs started in it are ended, without saving.", "End",
+                        str(e.type_) == "graphical" ? nullptr : button("End", asks(fbx::xkit::trf("End this login of {0}?", {who}), "The programs started in it are ended, without saving.", "End",
                                                                                   [r] { call("Sessions", SessionOpcode::KillSession, r); }), "End the login of " + who)));
         });
     });
     auto drives = listed("drives", "Disk health", "What the disks say about themselves", "No disk tells.", [this] {
         entries<SmartPage>("drives", "Smart", SmartOpcode::ListDrives, [](const SmartDrive& d, List& l) {
             const std::string health = str(d.health_);
-            add(l, tile(str(d.name_), joined({health == "PASSED" ? "Healthy" : health == "FAILED" ? "Failing: copy what's on it" : health.empty() ? "It doesn't say" : health,
-                                              d.temp_c_ == INT32_MIN ? "" : std::format("{} °C", d.temp_c_), d.power_on_hours_ ? std::format("On for {} hours", d.power_on_hours_) : "",
-                                              d.reallocated_ ? std::format("{} bad places replaced", d.reallocated_) : ""})));
+            add(l, tile(str(d.name_), joined({health == "PASSED" ? fbx::xkit::tr("Healthy") : health == "FAILED" ? fbx::xkit::tr("Failing: copy what's on it") : health.empty() ? fbx::xkit::tr("It doesn't say") : health,
+                                              d.temp_c_ == INT32_MIN ? "" : std::format("{} °C", d.temp_c_), d.power_on_hours_ ? trFormat("On for {} hours", d.power_on_hours_) : "",
+                                              d.reallocated_ ? trFormat("{} bad places replaced", d.reallocated_) : ""})));
         });
     });
     auto heat = listed("heat", "Temperatures", "How warm it is inside", "Nothing measures it.", [this] {
         pages<ThermalZonePage>("heat", "Thermal", ThermalOpcode::GetZones, [](const ThermalZonePage& p, List& l) {
-            if (p.valid_) add(l, tile(str(p.label_), joined({std::format("{} °C", p.temp_c_), p.fan_rpm_ ? std::format("Fan {} turns a minute", p.fan_rpm_) : ""})));
+            if (p.valid_) add(l, tile(str(p.label_), joined({std::format("{} °C", p.temp_c_), p.fan_rpm_ ? trFormat("Fan {} turns a minute", p.fan_rpm_) : ""})));
         });
     });
     auto connections = listed("connections", "Open connections", "Which programs talk to what", "None.", [this] {
         entries<ConnPage>("connections", "NetConns", NetConnOpcode::ListConns, [](const ConnEntry& e, List& l) {
-            add(l, tile(str(e.remote_) == "-" || str(e.remote_).empty() ? "Waiting at " + str(e.local_) : str(e.remote_),
-                        joined({str(e.proto_), str(e.state_), "From " + str(e.local_), e.pid_ ? std::format("Process {}", e.pid_) : ""})));
+            add(l, tile(str(e.remote_) == "-" || str(e.remote_).empty() ? fbx::xkit::trf("Waiting at {0}", {str(e.local_)}) : str(e.remote_),
+                        joined({str(e.proto_), str(e.state_), fbx::xkit::trf("From {0}", {str(e.local_)}), e.pid_ ? fbx::xkit::trf("Process {0}", {std::to_string(e.pid_)}) : ""})));
         });
     });
 
@@ -381,9 +386,9 @@ std::vector<Section> Advanced::network() {
                 r.auto_connect_ = v;
                 call("SavedWifi", SavedWifiOpcode::SetAutoConnect, r);
             });
-            on->setAccessibilityLabel("Join " + name + " by itself");
-            add(l, tile(name, joined({p.security_type_ ? "With a password" : "Open to all", p.last_connected_ ? "Last used " + when(p.last_connected_) : ""}),
-                        line({button("Forget", asks("Forget " + name + "?", "Its password has to be typed again to join it.", "Forget",
+            on->setAccessibilityLabel(fbx::xkit::trf("Join {0} by itself", {name}));
+            add(l, tile(name, joined({fbx::xkit::tr(p.security_type_ ? "With a password" : "Open to all"), p.last_connected_ ? fbx::xkit::trf("Last used {0}", {when(p.last_connected_)}) : ""}),
+                        line({button("Forget", asks(fbx::xkit::trf("Forget {0}?", {name}), "Its password has to be typed again to join it.", "Forget",
                                                     [name] { SavedWifiForgetRequest r{}; put(r.ssid_, name); call("SavedWifi", SavedWifiOpcode::ForgetNetwork, r); }), "Forget " + name), on})));
         });
     }, true);
@@ -409,8 +414,8 @@ std::vector<Section> Advanced::network() {
             NetworkShareRequest r{};
             r.share_id_ = p.share_id_;
             const std::string name = str(p.share_) + " on " + str(p.host_);
-            add(l, tile(name, joined({str(p.mountpoint_), p.mounted_ ? "Connected" : "Not connected"}),
-                        p.mounted_ ? button("Disconnect", [r] { call("NetworkShare", NetworkShareMountOpcode::Unmount, r); }, "Disconnect " + name) : nullptr));
+            add(l, tile(name, joined({str(p.mountpoint_), p.mounted_ ? fbx::xkit::tr("Connected") : fbx::xkit::tr("Not connected")}),
+                        p.mounted_ ? button("Disconnect", [r] { call("NetworkShare", NetworkShareMountOpcode::Unmount, r); }, fbx::xkit::trf("Disconnect {0}", {name})) : nullptr));
         });
     });
     auto sync = listed("sync", "Folders kept the same (Syncthing)", "On this computer and others", "Syncthing isn't set up.", [this] {
@@ -418,8 +423,8 @@ std::vector<Section> Advanced::network() {
             FileSyncActionRequest r{};
             put(r.name_, str(e.name_));
             const bool paused = e.state_ == 2;
-            add(l, tile(str(e.name_), joined({str(e.path_), paused ? "Paused" : e.state_ == 1 ? std::format("{}% done", e.progress_) : e.state_ == 3 ? "It has a problem" : "Up to date"}),
-                        button(paused ? "Go On" : "Pause", [r, paused] { call("FileSync", paused ? FileSyncOpcode::ResumeJob : FileSyncOpcode::PauseJob, r); }, (paused ? "Go on with " : "Pause ") + str(e.name_))));
+            add(l, tile(str(e.name_), joined({str(e.path_), paused ? "Paused" : e.state_ == 1 ? trFormat("{}% done", e.progress_) : e.state_ == 3 ? "It has a problem" : "Up to date"}),
+                        button(paused ? "Go On" : "Pause", [r, paused] { call("FileSync", paused ? FileSyncOpcode::ResumeJob : FileSyncOpcode::PauseJob, r); }, fbx::xkit::trf(paused ? "Go on with {0}" : "Pause {0}", {str(e.name_)}))));
         });
     });
     return {{"Networks It Knows", {{"savedwifi", lists_["savedwifi"].rows}}},
@@ -435,7 +440,7 @@ Section Advanced::display() {
 void Advanced::sendRotation() {
     const int i = std::clamp(rotate_every_->selected(), 0, static_cast<int>(std::size(kEvery)) - 1);
     config("shell.rotate", std::format("{}|{}|{}", rotate_->value() ? 1 : 0, kEvery[i], rotate_folder_));
-    rotate_says_->setText(rotate_folder_.empty() ? "Choose a folder of pictures first" : rotate_folder_);
+    rotate_says_->setText(rotate_folder_.empty() ? fbx::xkit::tr("Choose a folder of pictures first") : rotate_folder_);
     XApplication::requestFrame();
 }
 
@@ -549,7 +554,7 @@ std::vector<Section> Advanced::notifications() {
                 r.sound_id_ = static_cast<uint32_t>(std::max(0, i));
                 call("NotifSound", NotifSoundOpcode::SetSound, r);
             });
-            pick->setAccessibilityLabel("Sound of " + app);
+            pick->setAccessibilityLabel(fbx::xkit::trf("Sound of {0}", {app}));
             add(l, tile(app, "", pick));
         });
     }, true);
@@ -567,7 +572,7 @@ Section Advanced::battery() {
     return {"What Uses It", {{"batteryhealth", t}, {"energy", listed("energy", "Energy by app", "Over the last half minute", "Nothing uses much.", [this] {
         entries<EnergyPage>("energy", "Energy", EnergyOpcode::ListUsage, [](const EnergyEntry& e, List& l) {
             constexpr const char* kHow[] = {"Little", "Some", "Much", "Very much"};
-            add(l, tile(str(e.app_name_), joined({kHow[std::min(e.impact_, 3u)], std::format("{}% of the processor", e.cpu_avg_pct_)})));
+            add(l, tile(str(e.app_name_), joined({kHow[std::min(e.impact_, 3u)], trFormat("{}% of the processor", e.cpu_avg_pct_)})));
         }, 7);
     })}}};
 }
@@ -604,7 +609,7 @@ Section Advanced::replacements() {
             if (!p.valid_) return;
             TextReplacementDeleteRequest r{};
             r.entry_id_ = p.entry_id_;
-            add(l, tile(str(p.shortcut_), str(p.phrase_), button("Remove", [r] { call("TextReplacement", TextReplacementOpcode::DeleteShortcut, r); }, "Remove " + str(p.shortcut_))));
+            add(l, tile(str(p.shortcut_), str(p.phrase_), button("Remove", [r] { call("TextReplacement", TextReplacementOpcode::DeleteShortcut, r); }, fbx::xkit::trf("Remove {0}", {str(p.shortcut_)}))));
         });
     }, true);
     return {"Text That Becomes Another", {{"replace", lists_["replace"].rows}, {"", line({from, to, put_in})}}};
@@ -628,8 +633,8 @@ std::vector<Section> Advanced::apps() {
             if (!p.valid_) return;
             AppTimeLimitRemoveRequest r{};
             put(r.app_name_, str(p.app_name_));
-            add(l, tile(str(p.app_name_), minutes(p.used_minutes_today_) + " of " + minutes(p.limit_minutes_) + " today",
-                        button("Remove", [r] { call("AppTimeLimit", AppTimeLimitOpcode::RemoveLimit, r); }, "Remove the limit of " + str(p.app_name_))));
+            add(l, tile(str(p.app_name_), fbx::xkit::trf("{0} of {1} today", {minutes(p.used_minutes_today_), minutes(p.limit_minutes_)}),
+                        button("Remove", [r] { call("AppTimeLimit", AppTimeLimitOpcode::RemoveLimit, r); }, fbx::xkit::trf("Remove the limit of {0}", {str(p.app_name_)}))));
         });
     }, true);
     auto time = listed("screentime", "Today, by app", "How long each was in use", "Nothing yet.", [this] {
@@ -661,7 +666,7 @@ std::vector<Section> Advanced::privacy() {
         password->setText(fbx::xkit::tr(""));
         call("Keychain", KeychainOpcode::Unlock, r, [this](const XBusMessage& m) {
             const auto a = as<KeychainStatusResponse>(m);
-            keychain_says_->setText(a.success_ ? std::format("Unlocked: {} saved", a.item_count_) : "That isn't the password for it.");
+            keychain_says_->setText(a.success_ ? trFormat("Unlocked: {} saved", a.item_count_) : "That isn't the password for it.");
             lists_["keychain"].open = a.success_ != 0;
             reload("keychain");
             XApplication::requestFrame();
@@ -697,7 +702,7 @@ std::vector<Section> Advanced::privacy() {
             add(l, tile(str(p.issuer_), str(p.account_), line({code, button("Show Code", [r, code] {
                 call("Totp", TotpOpcode::GetCode, r, [code](const XBusMessage& m) {
                     const auto c = as<TotpCodeResponse>(m);
-                    code->setText(c.code_[0] ? std::format("{}  ({} s)", str(c.code_), c.seconds_remaining_) : "It has none");
+                    code->setText(c.code_[0] ? std::format("{}  ({} s)", str(c.code_), c.seconds_remaining_) : fbx::xkit::tr("It has none"));
                     XApplication::requestFrame();
                 });
             }, "Show the code for " + str(p.issuer_))})));
@@ -717,8 +722,8 @@ std::vector<Section> Advanced::system() {
             BackupJobRequest r{};
             put(r.id_, str(p.id_));
             const std::string last = str(p.last_run_);
-            add(l, tile(str(p.name_), joined({p.status_ == 1 ? "Being made now" : p.status_ == 2 ? "The last one failed" : "", last.empty() ? "Never made" : "Last made " + last}),
-                        p.status_ == 1 ? nullptr : button("Back Up Now", [r] { call("Backup", BackupOpcode::RunJob, r); }, "Back up " + str(p.name_) + " now")));
+            add(l, tile(str(p.name_), joined({fbx::xkit::tr(p.status_ == 1 ? "Being made now" : p.status_ == 2 ? "The last one failed" : ""), last.empty() ? fbx::xkit::tr("Never made") : fbx::xkit::trf("Last made {0}", {last})}),
+                        p.status_ == 1 ? nullptr : button("Back Up Now", [r] { call("Backup", BackupOpcode::RunJob, r); }, fbx::xkit::trf("Back up {0} now", {str(p.name_)}))));
         });
     });
     auto usb = listed("usb", "USB devices", "What's plugged in", "None.", [this] {
@@ -832,7 +837,7 @@ void Advanced::start(Frame& frame) {
             for (size_t i = 0; i < std::size(kEvery); ++i) if (kEvery[i] == every) rotate_every_->setSelected(static_cast<int>(i));
             rotate_folder_ = v.substr(b + 1);
         }
-        rotate_says_->setText(rotate_folder_.empty() ? "Choose a folder of pictures first" : rotate_folder_);
+        rotate_says_->setText(rotate_folder_.empty() ? fbx::xkit::tr("Choose a folder of pictures first") : rotate_folder_);
     });
     configured("shell.interrupt", [this](const std::string& v) {
         interrupt_ = split(v);
@@ -858,7 +863,7 @@ void Advanced::start(Frame& frame) {
                         for (const auto& a : interrupt_) all += (all.empty() ? "" : ",") + a;
                         config("shell.interrupt", all);
                     });
-                    on->setAccessibilityLabel(app + " may interrupt");
+                    on->setAccessibilityLabel(fbx::xkit::trf("{0} may interrupt", {app}));
                     add(l, tile(app, "", on));
                     if (self) (*self)(i + 1);
                 });
@@ -876,7 +881,7 @@ void Advanced::heard(const XBusMessage& m) {
     if (from == "Firewall") {
         const auto s = as<FirewallStatus>(m);
         firewall_->setValue(s.enabled_ != 0);
-        firewall_says_->setText(s.block_all_ ? "On: nothing coming in is let through" : s.enabled_ ? "On, with the rules in /etc/pf.conf" : "Off");
+        firewall_says_->setText(s.block_all_ ? fbx::xkit::tr("On: nothing coming in is let through") : s.enabled_ ? fbx::xkit::tr("On, with the rules in /etc/pf.conf") : fbx::xkit::tr("Off"));
     } else if (from == "DnsConfig" && (op(DnsConfigOpcode::GetConfig) || op(DnsConfigOpcode::ConfigChanged))) {
         dns_now_ = as<DnsResolverConfig>(m);
         dns_->setText(str(dns_now_.primary_));
@@ -884,7 +889,7 @@ void Advanced::heard(const XBusMessage& m) {
     } else if (from == "AdBlock" && (op(AdBlockOpcode::GetStatus) || op(AdBlockOpcode::StatusChanged))) {
         const auto s = as<AdBlockStatus>(m);
         adblock_->setValue(s.enabled_ != 0);
-        adblock_says_->setText(s.updating_ ? "Getting the list…" : s.domain_count_ ? std::format("{} places on the list, from {}", s.domain_count_, str(s.list_updated_)) : "It needs a list first: Update List gets one");
+        adblock_says_->setText(s.updating_ ? fbx::xkit::tr("Getting the list…") : s.domain_count_ ? trFormat("{} places on the list, from {}", s.domain_count_, str(s.list_updated_)) : fbx::xkit::tr("It needs a list first: Update List gets one"));
     } else if (from == "Proxy") {
         proxy_now_ = as<ProxyConfig>(m);
         proxy_->setSelected(proxy_now_.mode_ == 2 ? 1 : 0);
@@ -894,11 +899,11 @@ void Advanced::heard(const XBusMessage& m) {
     } else if (from == "NTP" && (op(NtpOpcode::GetState) || op(NtpOpcode::StateChanged))) {
         const auto s = as<NtpState>(m);
         ntp_->setValue(s.enabled_ != 0);
-        ntp_says_->setText(!s.enabled_ ? "Off: the clock may go wrong by and by" : joined({s.synced_ ? "The clock is right" : "Asking…", str(s.server_)}));
+        ntp_says_->setText(!s.enabled_ ? fbx::xkit::tr("Off: the clock may go wrong by and by") : joined({s.synced_ ? fbx::xkit::tr("The clock is right") : fbx::xkit::tr("Asking…"), str(s.server_)}));
     } else if (from == "RemoteLogin" && (op(RemoteLoginOpcode::GetState) || op(RemoteLoginOpcode::StateChanged))) {
         const auto s = as<RemoteLoginState>(m);
         ssh_->setValue(s.enabled_ != 0);
-        ssh_says_->setText(!s.enabled_ ? "Off: nobody can log in from another computer" : std::format("On, at port {}. Logged in from elsewhere: {}", s.port_, s.sessions_));
+        ssh_says_->setText(!s.enabled_ ? "Off: nobody can log in from another computer" : trFormat("On, at port {}. Logged in from elsewhere: {}", s.port_, s.sessions_));
     } else if (from == "ColorProfile") colours_->setSelected(static_cast<int>(std::min(as<ColorProfileState>(m).profile_, 2u)));
     else if (from == "AudioEq" && (op(AudioEqOpcode::GetEq) || op(AudioEqOpcode::EqChanged))) {
         const auto c = as<AudioEqConfig>(m);
@@ -919,12 +924,12 @@ void Advanced::heard(const XBusMessage& m) {
     } else if (from == "FocusMode" && (op(FocusModeOpcode::GetState) || op(FocusModeOpcode::StateChanged))) {
         const auto s = as<FocusModeState>(m);
         focusing_ = s.active_ != 0;
-        focus_->setText(focusing_ ? "End" : "Start");
-        focus_says_->setText(!focusing_ ? "No notifications for a while, to get something done" : s.remaining_secs_ ? minutes((s.remaining_secs_ + 59) / 60) + " left" : "On until you end it");
+        focus_->setText(focusing_ ? fbx::xkit::tr("End") : fbx::xkit::tr("Start"));
+        focus_says_->setText(!focusing_ ? fbx::xkit::tr("No notifications for a while, to get something done") : s.remaining_secs_ ? fbx::xkit::trf("{0} left", {minutes((s.remaining_secs_ + 59) / 60)}) : fbx::xkit::tr("On until you end it"));
     } else if (from == "BatteryHealth") {
         const auto s = as<BatteryHealthState>(m);
-        health_says_->setText(s.health_pct_ ? joined({std::format("It still holds {}% of what it did when new", s.health_pct_), s.cycle_count_ ? std::format("Charged {} times", s.cycle_count_) : ""})
-                                            : "There's no battery, or it doesn't say.");
+        health_says_->setText(s.health_pct_ ? joined({trFormat("It still holds {}% of what it did when new", s.health_pct_), s.cycle_count_ ? trFormat("Charged {} times", s.cycle_count_) : ""})
+                                            : fbx::xkit::tr("There's no battery, or it doesn't say."));
     } else if (from == "Gesture" && (op(GestureOpcode::GetConfig) || op(GestureOpcode::ConfigChanged))) {
         gestures_now_ = as<GestureConfig>(m);
         gestures_known_ = true;
@@ -940,13 +945,13 @@ void Advanced::heard(const XBusMessage& m) {
         const std::string now = str(s.installed_);
         install_->setVisibility(s.state_ == DesktopUpdate::Available);
         switch (s.state_) {
-            case DesktopUpdate::Available:  update_says_->setText(str(s.available_) + " can be installed. This is " + now + "."); break;
+            case DesktopUpdate::Available:  update_says_->setText(fbx::xkit::trf("{0} can be installed. This is {1}.", {str(s.available_), now})); break;
             case DesktopUpdate::Checking:   update_says_->setText(fbx::xkit::tr("Looking for a new version…")); break;
-            case DesktopUpdate::Installing: update_says_->setText("Installing " + str(s.available_) + "…"); break;
-            case DesktopUpdate::Restart:    update_says_->setText(now + " is installed. It starts when the desktop is restarted."); break;
+            case DesktopUpdate::Installing: update_says_->setText(fbx::xkit::trf("Installing {0}…", {str(s.available_)})); break;
+            case DesktopUpdate::Restart:    update_says_->setText(fbx::xkit::trf("{0} is installed. It starts when the desktop is restarted.", {now})); break;
             case DesktopUpdate::Failed:     update_says_->setText(str(s.note_)); break;
-            case DesktopUpdate::UpToDate:   update_says_->setText(joined({"The newest there is", now})); break;
-            default:                        update_says_->setText(now.empty() ? "Not looked for a new version yet" : now); break;
+            case DesktopUpdate::UpToDate:   update_says_->setText(joined({fbx::xkit::tr("The newest there is"), now})); break;
+            default:                        update_says_->setText(now.empty() ? fbx::xkit::tr("Not looked for a new version yet") : now); break;
         }
     } else if (from == "ColorFilter" && (op(ColorFilterOpcode::GetState) || op(ColorFilterOpcode::StateChanged))) {
         const auto s = as<ColorFilterState>(m);
@@ -962,7 +967,7 @@ void Advanced::heard(const XBusMessage& m) {
         const auto s = as<RemoteDesktopStatus>(m);
         remote_password_ = s.password_set_ != 0;
         remote_->setValue(s.running_ != 0);
-        remote_says_->setText(s.running_ ? std::format("On, at port {}. Connected now: {}", s.port_, s.client_count_) : remote_password_ ? "Off" : "Off. It needs a password first");
+        remote_says_->setText(s.running_ ? trFormat("On, at port {}. Connected now: {}", s.port_, s.client_count_) : fbx::xkit::tr(remote_password_ ? "Off" : "Off. It needs a password first"));
     } else if (from == "KeyboardBacklight" && (op(KeyboardBacklightOpcode::GetState) || op(KeyboardBacklightOpcode::StateChanged))) {
         const auto s = as<KeyboardBacklightState>(m);
         key_light_->setValue(s.enabled_ != 0);
@@ -971,12 +976,12 @@ void Advanced::heard(const XBusMessage& m) {
     } else if (from == "XWayland" && (op(XWaylandOpcode::GetStatus) || op(XWaylandOpcode::StatusChanged))) {
         const auto s = as<XWaylandStatus>(m);
         x11_->setValue(s.running_ != 0);
-        x11_says_->setText(s.running_ ? "They can run, on display " + str(s.display_) : "Off: older programs that need X11 can't start");
+        x11_says_->setText(s.running_ ? fbx::xkit::trf("They can run, on display {0}", {str(s.display_)}) : fbx::xkit::tr("Off: older programs that need X11 can't start"));
     } else if (from == "OptStorage" && (op(OptStorageOpcode::GetState) || op(OptStorageOpcode::StateChanged))) {
         const auto s = as<OptStorageState>(m);
         clear_->setValue(s.enabled_ != 0);
         clear_under_->setValue(static_cast<float>(s.target_pct_));
-        clear_says_->setText(std::format("Deletes what apps can get again. That would free {} now.", s.reclaimable_mb_ >= 1024 ? std::format("{:.1f} GB", s.reclaimable_mb_ / 1024.0) : std::format("{} MB", s.reclaimable_mb_)));
+        clear_says_->setText(trFormat("Deletes what apps can get again. That would free {} now.", s.reclaimable_mb_ >= 1024 ? std::format("{:.1f} GB", s.reclaimable_mb_ / 1024.0) : std::format("{} MB", s.reclaimable_mb_)));
     } else if (from == "FileChooser") {
         const auto r = as<FileChooserResponse>(m);
         if (!folder_asked_ || r.request_id_ != folder_asked_ || r.cancelled_) return;

@@ -1,5 +1,6 @@
 #include "moved.h"
 #include "xkit/translator.h"
+#include "xkit/local_time.h"
 #include "xkit/application.h"
 #include <algorithm>
 #include <cmath>
@@ -245,7 +246,9 @@ void Moved::showTime(const TimezoneState& t) {
     const std::string at = str(t.local_time_);
     const int h = std::atoi(at.c_str());
     const std::string min = at.size() > 4 ? at.substr(3, 2) : "00";
-    now_->setText(t.hour12_ ? std::format("{}:{} {}", (h + 11) % 12 + 1, min, h < 12 ? "AM" : "PM") : std::format("{:02}:{}", h, min));
+    now_->setText(!t.hour12_ ? std::format("{:02}:{}", h, min)
+                  : fbx::xkit::korean() ? std::format("{} {}:{}", h < 12 ? "오전" : "오후", (h + 11) % 12 + 1, min)
+                  : std::format("{}:{} {}", (h + 11) % 12 + 1, min, h < 12 ? "AM" : "PM"));
     std::string city = zone_;
     for (const auto& z : zones_) if (z.id == zone_) city = z.city;
     // Its date as well, as it is there.
@@ -420,10 +423,10 @@ void Moved::addDisk(const std::string& name, const std::string& what, double use
     const double part = std::clamp(used / all, 0.0, 1.0);
     auto bar = std::make_shared<ProgressBarWidget>(static_cast<float>(part));
     bar->setFixedSize(380, 8);
-    bar->setAccessibilityLabel(std::format("{}: {:.0f}% full", name, part * 100));
+    bar->setAccessibilityLabel(trFormat("{}: {:.0f}% full", name, part * 100));
     const auto first = std::dynamic_pointer_cast<ListTileWidget>(disks_->childAt(0));
     const bool none = disks_->childCount() == 1 && first && !first->subtitle();
-    addTo(disks_, choice(name, column({text(what, 12.0f), bar, text(std::format("{} free of {}", size(all - used), size(all)), 13.0f)})), none);
+    addTo(disks_, choice(name, column({text(what, 12.0f), bar, text(trFormat("{} free of {}", size(all - used), size(all)), 13.0f)})), none);
     XApplication::requestFrame();
 }
 
@@ -494,13 +497,15 @@ void Moved::heard(const XBusMessage& m) {
         const auto d = as<DoNotDisturbState>(m);
         dnd_->setValue(d.enabled_ != 0);
         if (d.enabled_) dnd_for_->setSelected(static_cast<int>(std::min(d.duration_, 3u)));
-        std::string until = "No cards and no sounds. What comes is in the list.";
+        std::string until = fbx::xkit::tr("No cards and no sounds. What comes is in the list.");
         if (d.enabled_ && d.ends_at_ts_) {
             const std::time_t t = d.ends_at_ts_;
             std::tm tm{};
-            char s[40]{};
-            if (::localtime_r(&t, &tm)) std::strftime(s, sizeof(s), XApplication::hour12() ? "On until %l:%M %p" : "On until %H:%M", &tm);
-            until = s;
+            if (::localtime_r(&t, &tm)) {
+                std::string clock = fbx::xkit::localTime(tm, XApplication::hour12() ? "%l:%M %p" : "%H:%M", fbx::xkit::kClock, XApplication::hour12());
+                while (!clock.empty() && clock.front() == ' ') clock.erase(0, 1);   // (%l's space)
+                until = fbx::xkit::trf("On until {0}", {clock});
+            }
         }
         dnd_until_->setText(until);
     } else if (is(m, "Notification", NotificationOpcode::MutedAppsChanged)) askSender(0);
