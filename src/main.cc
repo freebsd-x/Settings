@@ -18,6 +18,7 @@
 #include <cstring>
 #include <iostream>
 #include "shared/icons.h"
+#include "shared/audio_device_icon.h"
 
 using namespace fbx::xkit;
 using namespace fbx::shared;
@@ -104,17 +105,26 @@ static std::shared_ptr<Widget> radio_row(const std::shared_ptr<RadioGroupControl
     return out;
 }
 
-// A choice per line (names too long to sit side by side: devices): each circle and its name.
+// A choice per line (names too long to sit side by side: devices): each circle, its
+// icon if it has one (what the device is), and its name.
 static std::shared_ptr<Widget> radio_list(const std::shared_ptr<RadioGroupController>& group,
-                                          const std::vector<std::string>& labels) {
+                                          const std::vector<std::string>& labels,
+                                          const std::vector<std::string>& icons = {}) {
     std::vector<std::shared_ptr<Widget>> rows{std::make_shared<Spacer>(1, 6)};
     for (size_t i = 0; i < labels.size(); ++i) {
         if (i) rows.push_back(std::make_shared<Spacer>(1, 8));
         auto dot = std::make_shared<RadioButtonWidget>(group, static_cast<int>(i));
         dot->setCursor(CursorShape::Pointer);
         dot->setAccessibilityLabel(labels[i]);
-        auto row = std::make_shared<FlexRow>(std::vector<std::shared_ptr<Widget>>{
-            dot, std::make_shared<Spacer>(8, 1), std::make_shared<TextWidget>(labels[i], 13.0f)});
+        std::vector<std::shared_ptr<Widget>> parts{dot, std::make_shared<Spacer>(8, 1)};
+        if (i < icons.size() && !icons[i].empty()) {
+            auto icon = std::make_shared<TextWidget>(icons[i], 14.0f);
+            icon->setColor(ThemeRole::TextSecondary);
+            parts.push_back(icon);
+            parts.push_back(std::make_shared<Spacer>(6, 1));
+        }
+        parts.push_back(std::make_shared<TextWidget>(labels[i], 13.0f));
+        auto row = std::make_shared<FlexRow>(std::move(parts));
         row->setCrossAxisAlignment(CrossAxisAlignment::Center);
         // The whole line chooses it, its name as well as the circle.
         rows.push_back(std::make_shared<GestureDetectorWidget>(row,
@@ -524,7 +534,7 @@ int main(int argc, char** argv) {
     auto refresh_outputs = std::make_shared<std::function<void()>>();
     *refresh_outputs = [sink_col, weak = std::weak_ptr<std::function<void()>>(refresh_outputs)]() {
         if (!g_xbus) return;
-        auto got = std::make_shared<std::vector<AudioDevice>>();
+        auto got = std::make_shared<std::vector<AudioDevicePage>>();
         auto fetch = std::make_shared<std::function<void(uint32_t)>>();
         *fetch = [sink_col, got, weak, wf = std::weak_ptr<std::function<void(uint32_t)>>(fetch)](uint32_t page) {
             g_xbus->Call("com.freebsdx.Audio", static_cast<uint32_t>(AudioOpcode::ListSinks),
@@ -532,19 +542,21 @@ int main(int argc, char** argv) {
                 [sink_col, got, weak, f = wf.lock(), page](const XBusMessage& resp) {   // (f: alive while a page is asked for)
                     AudioDevicePage pg{};
                     std::memcpy(&pg, resp.payload_, sizeof(pg));
-                    if (pg.valid_) got->push_back(pg.device_);
+                    if (pg.valid_) got->push_back(pg);
                     if (pg.valid_ && pg.has_more_ && page < 16 && f) { (*f)(page + 1); return; }
                     sink_col->clearChildren();
                     if (got->empty()) {
                         sink_col->addChild(std::make_shared<TextWidget>("No output devices", 12.0f));
                         return;
                     }
-                    std::vector<std::string> names, paths;
+                    std::vector<std::string> names, paths, icons;
                     int now = -1;
-                    for (const auto& d : *got) {
+                    for (const auto& pg : *got) {
+                        const AudioDevice& d = pg.device_;
                         if (d.is_default_ & 1u) now = static_cast<int>(names.size());
                         names.emplace_back(d.name_);
                         paths.emplace_back(d.path_);
+                        icons.emplace_back(audioDeviceIcon(pg.kind_));
                     }
                     auto group = RadioGroupController::create();
                     group->select(now);                   // (before anyone listens: it's what is)
@@ -556,7 +568,7 @@ int main(int argc, char** argv) {
                             {reinterpret_cast<const uint8_t*>(&req), sizeof(req)},
                             [weak](const XBusMessage&) { if (auto r = weak.lock()) (*r)(); });
                     });
-                    sink_col->addChild(radio_list(group, names));
+                    sink_col->addChild(radio_list(group, names, icons));
                 });
         };
         (*fetch)(0);
@@ -575,7 +587,7 @@ int main(int argc, char** argv) {
     *refresh_inputs = [input_col, weak = std::weak_ptr<std::function<void()>>(refresh_inputs)]() {
         if (!g_xbus) return;
         // Every page (one input each), then the rows.
-        auto got = std::make_shared<std::vector<AudioDevice>>();
+        auto got = std::make_shared<std::vector<AudioDevicePage>>();
         auto fetch = std::make_shared<std::function<void(uint32_t)>>();
         *fetch = [input_col, got, weak, wf = std::weak_ptr<std::function<void(uint32_t)>>(fetch)](uint32_t page) {
             g_xbus->Call("com.freebsdx.Audio", static_cast<uint32_t>(AudioOpcode::ListSources),
@@ -583,7 +595,7 @@ int main(int argc, char** argv) {
                 [input_col, got, weak, f = wf.lock(), page](const XBusMessage& resp) {   // (f: alive while a page is asked for)
                     AudioDevicePage pg{};
                     std::memcpy(&pg, resp.payload_, sizeof(pg));
-                    if (pg.valid_) got->push_back(pg.device_);
+                    if (pg.valid_) got->push_back(pg);
                     if (pg.valid_ && pg.has_more_ && page < 16 && f) { (*f)(page + 1); return; }
                     auto choose = [weak](std::string path) {
                         if (!g_xbus) return;
@@ -600,21 +612,23 @@ int main(int argc, char** argv) {
                         return;
                     }
                     // Automatic first, then each input; the chosen one (or Automatic) selected.
-                    std::vector<std::string> names{"Automatic"}, paths{""};
+                    std::vector<std::string> names{"Automatic"}, paths{""}, icons{""};
                     int now = 0;
                     std::string in_use;
-                    for (const auto& d : *got) {
+                    for (const auto& pg : *got) {
+                        const AudioDevice& d = pg.device_;
                         if (d.is_default_ & 2u) now = static_cast<int>(names.size());
                         if (d.is_default_ & 1u) in_use = d.name_;
                         names.emplace_back(d.name_);
                         paths.emplace_back(d.path_);
+                        icons.emplace_back(audioDeviceIcon(pg.kind_));
                     }
                     auto group = RadioGroupController::create();
                     group->select(now);
                     group->subscribe([choose, paths](int i) {
                         if (i >= 0 && i < static_cast<int>(paths.size())) choose(paths[i]);
                     });
-                    input_col->addChild(radio_list(group, names));
+                    input_col->addChild(radio_list(group, names, icons));
                     if (now == 0 && !in_use.empty()) {
                         input_col->addChild(std::make_shared<Spacer>(1, 8));
                         input_col->addChild(std::make_shared<TextWidget>("In use: " + in_use + ".", 12.0f));
