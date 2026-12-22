@@ -1,4 +1,5 @@
 #include "moved.h"
+#include "xkit/translator.h"
 #include "xkit/application.h"
 #include <algorithm>
 #include <cmath>
@@ -74,7 +75,7 @@ Page Moved::mouse() {
     const auto send = [this] { if (pointer_known_) call("Pointer", PointerOpcode::SetConfig, pointer_); };
     speed_ = std::make_shared<StepperWidget>(5.0f, 1.0f, 10.0f, 1.0f, [this, send](float v) { pointer_.speed_ = static_cast<uint32_t>(std::lround(v)); send(); });
     speed_->setWidth(150.0f);
-    speed_->setAccessibilityLabel("Pointer Speed");
+    speed_->setAccessibilityLabel(fbx::xkit::tr("Pointer Speed"));
     accel_ = std::make_shared<SwitchWidget>(true, [this, send](bool on) { pointer_.acceleration_ = on; send(); });
     tap_ = std::make_shared<SwitchWidget>(true, [this, send](bool on) { pointer_.tap_to_click_ = on; send(); });
     natural_ = std::make_shared<SwitchWidget>(false, [](bool on) { call("ScrollDir", ScrollDirOpcode::SetNatural, ScrollDirRequest{on ? 1u : 0u, {}}); });
@@ -104,27 +105,36 @@ Page Moved::keyboard() {
         put(r.variant_, kLayouts[i].variant);
         call("Keymap", KeymapOpcode::SetLayout, r);
     }, "Another one");
-    layout_->setAccessibilityLabel("Keyboard Layout");
+    layout_->setAccessibilityLabel(fbx::xkit::tr("Keyboard Layout"));
     // The languages there are: as ImeService has them.
     languages_ = {"us-qwerty", "hangul-2beolsik"};
-    language_ = std::make_shared<SegmentedControlWidget>(std::vector<std::string>{"As on the keys", "Korean"}, 0, [this](int i) {
+    language_ = std::make_shared<SegmentedControlWidget>(std::vector<std::string>{fbx::xkit::tr("As on the keys"), fbx::xkit::tr("Korean")}, 0, [this](int i) {
         if (i < 0 || i >= static_cast<int>(languages_.size())) return;
         ImSetRequest r{};
         put(r.name_, languages_[static_cast<size_t>(i)]);
         call("InputMethod", ImOpcode::SetActive, r);
     }, 130.0f);
     const auto send = [this] { if (repeat_.delay_ms_) call("Keymap", KeymapOpcode::SetRepeat, repeat_); };
-    delay_ = std::make_shared<SegmentedControlWidget>(std::vector<std::string>{"Short", "Normal", "Long"}, 1,
+    delay_ = std::make_shared<SegmentedControlWidget>(std::vector<std::string>{fbx::xkit::tr("Short"), fbx::xkit::tr("Normal"), fbx::xkit::tr("Long")}, 1,
                                                       [this, send](int i) { if (i >= 0 && i < 3) { repeat_.delay_ms_ = kDelays[i]; send(); } });
-    rate_ = std::make_shared<SegmentedControlWidget>(std::vector<std::string>{"Slow", "Normal", "Fast"}, 1,
+    rate_ = std::make_shared<SegmentedControlWidget>(std::vector<std::string>{fbx::xkit::tr("Slow"), fbx::xkit::tr("Normal"), fbx::xkit::tr("Fast")}, 1,
                                                      [this, send](int i) { if (i >= 0 && i < 3) { repeat_.interval_ms_ = kRates[i]; send(); } });
     auto try_it = std::make_shared<TextInputWidget>();
     boxed(*try_it);
-    try_it->setPlaceholder("Try it here");
-    try_it->setAccessibilityLabel("Try the keyboard here");
+    try_it->setPlaceholder(fbx::xkit::tr("Try it here"));
+    try_it->setAccessibilityLabel(fbx::xkit::tr("Try the keyboard here"));
     try_it->setFixedSize(380, 36);
     shortcuts_ = listOf("One moment…");
+    // Each in its own words, as a user who can't read the other one would look for it.
+    words_ = std::make_shared<SegmentedControlWidget>(std::vector<std::string>{fbx::xkit::tr("English"), fbx::xkit::tr("한국어")}, 0, [](int i) {
+        if (i < 0 || i >= static_cast<int>(std::size(kDesktopLocales))) return;
+        LocaleSetRequest r{};
+        put(r.locale_, kDesktopLocales[i]);
+        call("Locale", LocaleOpcode::SetLocale, r);
+    }, 110.0f);
+    words_->setAccessibilityLabel(fbx::xkit::tr("Language"));
     return {"keyboard", ICON_KEYBOARD, "Keyboard & Languages", {
+        {"Language", {{"words", choice("Language", column({text("The taskbar changes at once; each app, as it next opens", 12), words_}))}}},
         {"Typing", {{"layout", choice("Keyboard Layout", column({text("Which letter is on which key", 12), layout_}))},
                     {"language", choice("Input Language", column({text("What the letters you type become", 12), language_}))},
                     {"", try_it}}},
@@ -151,6 +161,12 @@ void Moved::askKeyboard() {
 }
 
 void Moved::askLanguages() {
+    call("Locale", LocaleOpcode::GetLocale, 0u, [this](const XBusMessage& m) {
+        const auto now = as<LocaleState>(m);
+        for (size_t i = 0; i < std::size(kDesktopLocales); ++i)
+            if (str(now.locale_) == kDesktopLocales[i]) words_->setSelected(static_cast<int>(i));
+        XApplication::requestFrame();
+    });
     call("InputMethod", ImOpcode::ListMethods, 0u, [this](const XBusMessage& m) {
         const auto p = as<ImPage>(m);
         for (uint32_t i = 0; i < std::min(p.count_, 3u); ++i)
@@ -182,17 +198,17 @@ void Moved::askShortcuts(uint32_t page) {
 Page Moved::time() {
     now_ = text("", 26.0f);
     zone_now_ = text("", 13.0f);
-    hour12_ = std::make_shared<SegmentedControlWidget>(std::vector<std::string>{"12 hours (3:05 PM)", "24 hours (15:05)"}, 0,
+    hour12_ = std::make_shared<SegmentedControlWidget>(std::vector<std::string>{fbx::xkit::tr("12 hours (3:05 PM)"), fbx::xkit::tr("24 hours (15:05)")}, 0,
                                                        [](int i) { call("Timezone", TimezoneOpcode::SetHour12, i == 0 ? 1u : 0u); }, 160.0f);
     zone_field_ = std::make_shared<TextInputWidget>();
     boxed(*zone_field_);
-    zone_field_->setPlaceholder("Find a city");
-    zone_field_->setAccessibilityLabel("Find a city");
+    zone_field_->setPlaceholder(fbx::xkit::tr("Find a city"));
+    zone_field_->setAccessibilityLabel(fbx::xkit::tr("Find a city"));
     zone_field_->setFixedSize(380, 36);
     zone_field_->setOnChanged([this](const std::string&) { showZones(); });
     zone_list_ = std::make_shared<ListViewWidget>();
     zone_list_->setPlain(true);
-    zone_list_->setAccessibilityLabel("Time Zone");
+    zone_list_->setAccessibilityLabel(fbx::xkit::tr("Time Zone"));
     zone_list_->setOnOpen([this](size_t i) {
         if (i >= found_.size()) return;
         TimezoneSetRequest r{};
@@ -247,10 +263,10 @@ void Moved::askTime() { call("Timezone", TimezoneOpcode::GetTZ, 0u, [this](const
 // ── Notifications ───────────────────────────────────────────────────────────────
 
 std::vector<Section> Moved::notifications() {
-    dnd_for_ = std::make_shared<DropdownWidget>(std::vector<std::string>{"Until I turn it off", "For an hour", "For 8 hours", "Until tomorrow"}, 0, [this](int) {
+    dnd_for_ = std::make_shared<DropdownWidget>(std::vector<std::string>{fbx::xkit::tr("Until I turn it off"), fbx::xkit::tr("For an hour"), fbx::xkit::tr("For 8 hours"), fbx::xkit::tr("Until tomorrow")}, 0, [this](int) {
         if (dnd_->value()) dnd_->onChanged()(true);
     });
-    dnd_for_->setAccessibilityLabel("Do Not Disturb for how long");
+    dnd_for_->setAccessibilityLabel(fbx::xkit::tr("Do Not Disturb for how long"));
     dnd_ = std::make_shared<SwitchWidget>(false, [this](bool on) {
         DoNotDisturbRequest r{};
         r.enabled_ = on;
@@ -258,7 +274,7 @@ std::vector<Section> Moved::notifications() {
         call("DoNotDisturb", DoNotDisturbOpcode::SetState, r);
     });
     dnd_until_ = text("No cards and no sounds. What comes is in the list.", 12.0f);
-    dnd_->setAccessibilityLabel("Do Not Disturb");
+    dnd_->setAccessibilityLabel(fbx::xkit::tr("Do Not Disturb"));
     auto quiet = std::make_shared<ListTileWidget>();
     quiet->setTitle(text("Do Not Disturb", 15.0f)).setSubtitle(dnd_until_).setTrailing(dnd_);
     senders_ = listOf("No app has sent any yet.");

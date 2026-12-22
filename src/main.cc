@@ -1,4 +1,5 @@
 #include "xkit/widget.h"
+#include "xkit/translator.h"
 #include "xkit/application.h"
 #include "xkit/xbus_client.h"
 #include "frame.h"
@@ -180,18 +181,18 @@ int main(int argc, char** argv) {
     });
 
     auto accent_seg = std::make_shared<SegmentedControlWidget>(
-        std::vector<std::string>{"Blue", "Purple", "Orange"}, 0,
+        std::vector<std::string>{fbx::xkit::tr("Blue"), fbx::xkit::tr("Purple"), fbx::xkit::tr("Orange")}, 0,
         [](int idx) { if (idx >= 0 && idx < 3) theme_set(g_dark_mode, idx); });
 
     auto tile_dark = std::make_shared<ListTileWidget>();
     tile_dark
-        ->setTitle(std::make_shared<TextWidget>("Dark Mode", 15.0f))
-        .setSubtitle(std::make_shared<TextWidget>("Use dark colour scheme", 12.0f))
+        ->setTitle(std::make_shared<TextWidget>(fbx::xkit::tr("Dark Mode"), 15.0f))
+        .setSubtitle(std::make_shared<TextWidget>(fbx::xkit::tr("Use dark colour scheme"), 12.0f))
         .setTrailing(dark_sw);
 
     auto tile_accent = std::make_shared<ListTileWidget>();
     tile_accent
-        ->setTitle(std::make_shared<TextWidget>("Accent Colour", 15.0f))
+        ->setTitle(std::make_shared<TextWidget>(fbx::xkit::tr("Accent Colour"), 15.0f))
         .setSubtitle(accent_seg);
 
 
@@ -226,7 +227,7 @@ int main(int argc, char** argv) {
     auto a11y_bounce_sw    = a11y_switch(&AccessibilitySettings::bounce_keys_);
 
     auto a11y_text_seg = std::make_shared<SegmentedControlWidget>(
-        std::vector<std::string>{"Small", "Normal", "Large", "Larger"}, 1,
+        std::vector<std::string>{fbx::xkit::tr("Small"), fbx::xkit::tr("Normal"), fbx::xkit::tr("Large"), fbx::xkit::tr("Larger")}, 1,
         [a11y](int idx) {
             if (!g_xbus || idx < 0 || idx > 3) return;
             a11y->large_text_ = idx >= 2 ? 1u : 0u;   // the same setting, as A11yPanel has it
@@ -237,7 +238,7 @@ int main(int argc, char** argv) {
                 {reinterpret_cast<const uint8_t*>(&req), sizeof(req)}, nullptr);
         });
     auto a11y_cursor_seg = std::make_shared<SegmentedControlWidget>(
-        std::vector<std::string>{"Normal", "Large", "Larger", "Largest"}, 0,
+        std::vector<std::string>{fbx::xkit::tr("Normal"), fbx::xkit::tr("Large"), fbx::xkit::tr("Larger"), fbx::xkit::tr("Largest")}, 0,
         [a11y, a11y_send](int idx) {
             if (idx < 0 || idx > 3) return;
             a11y->cursor_size_ = static_cast<uint32_t>(idx) + 1;
@@ -246,14 +247,14 @@ int main(int argc, char** argv) {
     static constexpr uint32_t kZooms[]  = {150, 200, 300, 400};    // percent
     static constexpr uint32_t kDelays[] = {100, 300, 500, 1000};   // ms
     auto a11y_zoom_seg = std::make_shared<SegmentedControlWidget>(
-        std::vector<std::string>{"150%", "200%", "300%", "400%"}, 1,
+        std::vector<std::string>{fbx::xkit::tr("150%"), fbx::xkit::tr("200%"), fbx::xkit::tr("300%"), fbx::xkit::tr("400%")}, 1,
         [a11y, a11y_send](int idx) {
             if (idx < 0 || idx > 3) return;
             a11y->magnifier_scale_ = kZooms[idx];
             a11y_send();
         });
     auto a11y_delay_seg = std::make_shared<SegmentedControlWidget>(
-        std::vector<std::string>{"0.1 s", "0.3 s", "0.5 s", "1 s"}, 1,
+        std::vector<std::string>{fbx::xkit::tr("0.1 s"), fbx::xkit::tr("0.3 s"), fbx::xkit::tr("0.5 s"), fbx::xkit::tr("1 s")}, 1,
         [a11y, a11y_send](int idx) {
             if (idx < 0 || idx > 3) return;
             a11y->slow_keys_delay_ms_ = kDelays[idx];
@@ -314,13 +315,13 @@ int main(int argc, char** argv) {
     // fallback: typing a path + Enter applies it directly, no picker needed.
     auto wallpaper_path_input = std::make_shared<TextInputWidget>("");
     settings::boxed(*wallpaper_path_input);
-    wallpaper_path_input->setPlaceholder("Type a path + Enter, or click Choose…");
+    wallpaper_path_input->setPlaceholder(fbx::xkit::tr("Type a path + Enter, or click Choose…"));
     wallpaper_path_input->setFixedSize(300.0f, 36.0f);
 
     // Fit mode: 0=Cover, 1=Contain, 2=Stretch, 3=Center. Changing it re-applies
     // the current wallpaper live (no need to re-pick the image).
     auto wallpaper_fit = std::make_shared<DropdownWidget>(
-        std::vector<std::string>{"Cover", "Contain", "Stretch", "Center"}, 0,
+        std::vector<std::string>{fbx::xkit::tr("Cover"), fbx::xkit::tr("Contain"), fbx::xkit::tr("Stretch"), fbx::xkit::tr("Center")}, 0,
         [wallpaper_path_input](int idx) {
             if (!g_xbus) return;
             const std::string& path = wallpaper_path_input->text();
@@ -354,7 +355,7 @@ int main(int argc, char** argv) {
     // "Choose…" opens the native file picker (image filter); the selection is
     // applied as the wallpaper in the FileChooser Response handler (OnBroadcast),
     // using whatever fit mode is selected at that point.
-    auto wallpaper_set_btn = std::make_shared<ButtonWidget>("Choose…",
+    auto wallpaper_set_btn = std::make_shared<ButtonWidget>(fbx::xkit::tr("Choose…"),
         [wp_chooser_req]() {
             if (!g_xbus) return;
             FileChooserRequest req{};
@@ -370,10 +371,10 @@ int main(int argc, char** argv) {
                 nullptr);
         });
 
-    auto wallpaper_clear_btn = std::make_shared<ButtonWidget>("Clear",
+    auto wallpaper_clear_btn = std::make_shared<ButtonWidget>(fbx::xkit::tr("Clear"),
         [wallpaper_path_input]() {
             if (!g_xbus) return;
-            wallpaper_path_input->setText("");
+            wallpaper_path_input->setText(fbx::xkit::tr(""));
             WallpaperSetRequest req{};  // path_[0] == '\0' → clear wallpaper
             g_xbus->Call("com.freebsdx.Wallpaper",
                 static_cast<uint32_t>(WallpaperOpcode::SetWallpaper),
@@ -393,7 +394,7 @@ int main(int argc, char** argv) {
     // into the subtitle clipped the button row and left "Choose…" unclickable.
     auto tile_wallpaper = std::make_shared<ListTileWidget>();
     tile_wallpaper
-        ->setTitle(std::make_shared<TextWidget>("Wallpaper", 15.0f))
+        ->setTitle(std::make_shared<TextWidget>(fbx::xkit::tr("Wallpaper"), 15.0f))
         .setSubtitle(wallpaper_path_input);
 
 
@@ -411,7 +412,7 @@ int main(int argc, char** argv) {
 
     auto tile_brightness = std::make_shared<ListTileWidget>();
     tile_brightness
-        ->setTitle(std::make_shared<TextWidget>("Brightness", 15.0f))
+        ->setTitle(std::make_shared<TextWidget>(fbx::xkit::tr("Brightness"), 15.0f))
         .setSubtitle(brightness_slider);
 
     auto nightshift_sw = std::make_shared<SwitchWidget>(false, [](bool v) {
@@ -423,8 +424,8 @@ int main(int argc, char** argv) {
     });
     auto tile_nightshift = std::make_shared<ListTileWidget>();
     tile_nightshift
-        ->setTitle(std::make_shared<TextWidget>("Night Shift", 15.0f))
-        .setSubtitle(std::make_shared<TextWidget>("Warmer colors, easier on the eyes at night", 12.0f))
+        ->setTitle(std::make_shared<TextWidget>(fbx::xkit::tr("Night Shift"), 15.0f))
+        .setSubtitle(std::make_shared<TextWidget>(fbx::xkit::tr("Warmer colors, easier on the eyes at night"), 12.0f))
         .setTrailing(nightshift_sw);
 
     // HiDPI scale selector
@@ -440,7 +441,7 @@ int main(int argc, char** argv) {
     };
 
     auto scale_seg = std::make_shared<SegmentedControlWidget>(
-        std::vector<std::string>{"1×", "1.5×", "2×"}, 0,
+        std::vector<std::string>{fbx::xkit::tr("1×"), fbx::xkit::tr("1.5×"), fbx::xkit::tr("2×")}, 0,
         [scale_set](int idx) {
             float factors[] = {1.0f, 1.5f, 2.0f};
             if (idx >= 0 && idx < 3) scale_set(factors[idx]);
@@ -448,7 +449,7 @@ int main(int argc, char** argv) {
 
     auto tile_scale = std::make_shared<ListTileWidget>();
     tile_scale
-        ->setTitle(std::make_shared<TextWidget>("Display Scale (HiDPI)", 15.0f))
+        ->setTitle(std::make_shared<TextWidget>(fbx::xkit::tr("Display Scale (HiDPI)"), 15.0f))
         .setSubtitle(scale_seg);
 
     auto vrr_sw = std::make_shared<SwitchWidget>(false, [](bool v) {
@@ -463,7 +464,7 @@ int main(int argc, char** argv) {
     });
     auto tile_vrr = std::make_shared<ListTileWidget>();
     tile_vrr
-        ->setTitle(std::make_shared<TextWidget>("Variable Refresh Rate", 15.0f))
+        ->setTitle(std::make_shared<TextWidget>(fbx::xkit::tr("Variable Refresh Rate"), 15.0f))
         .setSubtitle(std::make_shared<TextWidget>(
             "Reduce tearing (FreeSync / G-Sync / AdaptiveSync)", 12.0f))
         .setTrailing(vrr_sw);
@@ -481,7 +482,7 @@ int main(int argc, char** argv) {
     });
     auto tile_hdr = std::make_shared<ListTileWidget>();
     tile_hdr
-        ->setTitle(std::make_shared<TextWidget>("HDR Output", 15.0f))
+        ->setTitle(std::make_shared<TextWidget>(fbx::xkit::tr("HDR Output"), 15.0f))
         .setSubtitle(std::make_shared<TextWidget>(
             "High Dynamic Range — HDR10, 10-bit wide-gamut (BT.2020)", 12.0f))
         .setTrailing(hdr_sw);
@@ -502,7 +503,7 @@ int main(int argc, char** argv) {
 
     auto tile_volume = std::make_shared<ListTileWidget>();
     tile_volume
-        ->setTitle(std::make_shared<TextWidget>("Output Volume", 15.0f))
+        ->setTitle(std::make_shared<TextWidget>(fbx::xkit::tr("Output Volume"), 15.0f))
         .setSubtitle(volume_slider);
 
     auto mute_sw = std::make_shared<SwitchWidget>(false, [](bool v) {
@@ -517,17 +518,17 @@ int main(int argc, char** argv) {
     });
     auto tile_mute = std::make_shared<ListTileWidget>();
     tile_mute
-        ->setTitle(std::make_shared<TextWidget>("Mute", 15.0f))
+        ->setTitle(std::make_shared<TextWidget>(fbx::xkit::tr("Mute"), 15.0f))
         .setTrailing(mute_sw);
 
     // Output device selector — populated from ListSinks on connect.
-    auto sink_label = std::make_shared<TextWidget>("—", 12.0f);
+    auto sink_label = std::make_shared<TextWidget>(fbx::xkit::tr("—"), 12.0f);
     auto sink_col   = std::make_shared<FlexColumn>(
         std::vector<std::shared_ptr<Widget>>{sink_label});
 
     auto tile_output = std::make_shared<ListTileWidget>();
     tile_output
-        ->setTitle(std::make_shared<TextWidget>("Output Device", 15.0f))
+        ->setTitle(std::make_shared<TextWidget>(fbx::xkit::tr("Output Device"), 15.0f))
         .setSubtitle(sink_col);
     // Every output (one a page: headphones while they play come after the built-in
     // ones), filled on connect and whenever Audio says something changed.
@@ -546,7 +547,7 @@ int main(int argc, char** argv) {
                     if (pg.valid_ && pg.has_more_ && page < 16 && f) { (*f)(page + 1); return; }
                     sink_col->clearChildren();
                     if (got->empty()) {
-                        sink_col->addChild(std::make_shared<TextWidget>("No output devices", 12.0f));
+                        sink_col->addChild(std::make_shared<TextWidget>(fbx::xkit::tr("No output devices"), 12.0f));
                         return;
                     }
                     std::vector<std::string> names, paths, icons;
@@ -578,10 +579,10 @@ int main(int argc, char** argv) {
     // connected, else the built-in one), or one chosen. Filled from ListSources on
     // connect and whenever Audio says something changed (VolumeChanged).
     auto input_col = std::make_shared<FlexColumn>(
-        std::vector<std::shared_ptr<Widget>>{std::make_shared<TextWidget>("—", 12.0f)});
+        std::vector<std::shared_ptr<Widget>>{std::make_shared<TextWidget>(fbx::xkit::tr("—"), 12.0f)});
     auto tile_input = std::make_shared<ListTileWidget>();
     tile_input
-        ->setTitle(std::make_shared<TextWidget>("Microphone", 15.0f))
+        ->setTitle(std::make_shared<TextWidget>(fbx::xkit::tr("Microphone"), 15.0f))
         .setSubtitle(input_col);
     auto refresh_inputs = std::make_shared<std::function<void()>>();
     *refresh_inputs = [input_col, weak = std::weak_ptr<std::function<void()>>(refresh_inputs)]() {
@@ -646,13 +647,13 @@ int main(int argc, char** argv) {
 
     auto tile_streams = std::make_shared<ListTileWidget>();
     tile_streams
-        ->setTitle(std::make_shared<TextWidget>("App Volumes", 15.0f))
+        ->setTitle(std::make_shared<TextWidget>(fbx::xkit::tr("App Volumes"), 15.0f))
         .setSubtitle(stream_col);
 
 
     // ── Network ────────────────────────────────────────────────────────────
     // Status label — updated from GetStatus on connect and NetworkChanged broadcasts.
-    auto wifi_status_label = std::make_shared<TextWidget>("Not connected", 12.0f);
+    auto wifi_status_label = std::make_shared<TextWidget>(fbx::xkit::tr("Not connected"), 12.0f);
     auto wifi_sw = std::make_shared<SwitchWidget>(true, [](bool v) {
         if (!g_xbus) return;
         if (v) return; // enabling is implicit in Connect
@@ -662,7 +663,7 @@ int main(int argc, char** argv) {
     });
     auto tile_wifi = std::make_shared<ListTileWidget>();
     tile_wifi
-        ->setTitle(std::make_shared<TextWidget>("Wi-Fi", 15.0f))
+        ->setTitle(std::make_shared<TextWidget>(fbx::xkit::tr("Wi-Fi"), 15.0f))
         .setSubtitle(wifi_status_label)
         .setTrailing(wifi_sw);
 
@@ -673,10 +674,10 @@ int main(int argc, char** argv) {
     // Passphrase entry for secured networks (hidden until user taps a secured SSID).
     auto passphrase_input = std::make_shared<TextInputWidget>("");
     settings::boxed(*passphrase_input);
-    passphrase_input->setPlaceholder("Password (leave empty if it's saved)");
+    passphrase_input->setPlaceholder(fbx::xkit::tr("Password (leave empty if it's saved)"));
     passphrase_input->setFixedSize(380.0f, 36.0f);
     auto selected_ssid   = std::make_shared<std::string>();
-    auto connect_btn     = std::make_shared<ButtonWidget>("Connect",
+    auto connect_btn     = std::make_shared<ButtonWidget>(fbx::xkit::tr("Connect"),
         [selected_ssid, passphrase_input]() {
             if (!g_xbus || selected_ssid->empty()) return;
             WifiConnectRequest req{};
@@ -693,11 +694,11 @@ int main(int argc, char** argv) {
         std::vector<std::shared_ptr<Widget>>{passphrase_input, std::make_shared<Spacer>(8, 1), connect_btn});
     passphrase_row->setCrossAxisAlignment(CrossAxisAlignment::Center);
 
-    auto scan_btn = std::make_shared<ButtonWidget>("Scan", [network_list_col,
+    auto scan_btn = std::make_shared<ButtonWidget>(fbx::xkit::tr("Scan"), [network_list_col,
             passphrase_row, passphrase_input, selected_ssid]() {
         if (!g_xbus) return;
         network_list_col->clearChildren();
-        network_list_col->addChild(std::make_shared<TextWidget>("Scanning…", 12.0f));
+        network_list_col->addChild(std::make_shared<TextWidget>(fbx::xkit::tr("Scanning…"), 12.0f));
         WifiScanRequest req{};
         req.page_ = 0;
         g_xbus->Call("com.freebsdx.Network",
@@ -709,7 +710,7 @@ int main(int argc, char** argv) {
     scan_btn->setPadding(12);
     auto tile_networks = std::make_shared<ListTileWidget>();
     tile_networks
-        ->setTitle(std::make_shared<TextWidget>("Networks", 15.0f))
+        ->setTitle(std::make_shared<TextWidget>(fbx::xkit::tr("Networks"), 15.0f))
         .setSubtitle(std::make_shared<FlexColumn>(
             std::vector<std::shared_ptr<Widget>>{network_list_col, passphrase_row}))
         .setTrailing(scan_btn);
@@ -732,7 +733,7 @@ int main(int argc, char** argv) {
             auto ssid_btn = std::make_shared<ButtonWidget>(label,
                 [selected_ssid, passphrase_input, passphrase_row, net]() {
                     *selected_ssid = net.ssid_;
-                    passphrase_input->setText("");
+                    passphrase_input->setText(fbx::xkit::tr(""));
                     if (!net.is_secure_) {
                         // Open network: connect immediately
                         if (!g_xbus) return;
@@ -751,7 +752,7 @@ int main(int argc, char** argv) {
 
 
     // ── VPN ────────────────────────────────────────────────────────────────
-    auto vpn_status_label = std::make_shared<TextWidget>("Not connected", 12.0f);
+    auto vpn_status_label = std::make_shared<TextWidget>(fbx::xkit::tr("Not connected"), 12.0f);
 
     auto vpn_sw = std::make_shared<SwitchWidget>(false, [](bool v) {
         if (!g_xbus) return;
@@ -764,7 +765,7 @@ int main(int argc, char** argv) {
 
     auto tile_vpn = std::make_shared<ListTileWidget>();
     tile_vpn
-        ->setTitle(std::make_shared<TextWidget>("WireGuard VPN", 15.0f))
+        ->setTitle(std::make_shared<TextWidget>(fbx::xkit::tr("WireGuard VPN"), 15.0f))
         .setSubtitle(vpn_status_label)
         .setTrailing(vpn_sw);
 
@@ -772,11 +773,11 @@ int main(int argc, char** argv) {
     // Also accepts drag-and-drop of a .conf file from the Files app.
     auto vpn_import_input = std::make_shared<TextInputWidget>("");
     settings::boxed(*vpn_import_input);
-    vpn_import_input->setPlaceholder("Path to .conf  (or drag & drop)");
+    vpn_import_input->setPlaceholder(fbx::xkit::tr("Path to .conf  (or drag & drop)"));
     vpn_import_input->setFixedSize(380.0f, 36.0f);
 
-    auto vpn_import_note = std::make_shared<TextWidget>("", 12.0f);
-    auto vpn_import_btn = std::make_shared<ButtonWidget>("Import",
+    auto vpn_import_note = std::make_shared<TextWidget>(fbx::xkit::tr(""), 12.0f);
+    auto vpn_import_btn = std::make_shared<ButtonWidget>(fbx::xkit::tr("Import"),
         [vpn_import_input, vpn_import_note]() {
             if (!g_xbus) return;
             VpnImportRequest req{};
@@ -791,7 +792,7 @@ int main(int argc, char** argv) {
                     st.message_[sizeof(st.message_) - 1] = st.interface_[sizeof(st.interface_) - 1] = '\0';
                     vpn_import_note->setText(st.failed_ ? std::string(st.message_)
                                                         : std::string("Added as ") + st.interface_ + ".");
-                    if (!st.failed_) vpn_import_input->setText("");
+                    if (!st.failed_) vpn_import_input->setText(fbx::xkit::tr(""));
                 });
         });
 
@@ -802,7 +803,7 @@ int main(int argc, char** argv) {
 
     auto tile_vpn_import = std::make_shared<ListTileWidget>();
     tile_vpn_import
-        ->setTitle(std::make_shared<TextWidget>("Import Config", 15.0f))
+        ->setTitle(std::make_shared<TextWidget>(fbx::xkit::tr("Import Config"), 15.0f))
         .setSubtitle(std::make_shared<FlexColumn>(std::vector<std::shared_ptr<Widget>>{
             vpn_import_row, std::make_shared<Spacer>(1, 6), vpn_import_note}));
 
@@ -819,20 +820,20 @@ int main(int argc, char** argv) {
     });
     auto tile_bt = std::make_shared<ListTileWidget>();
     tile_bt
-        ->setTitle(std::make_shared<TextWidget>("Bluetooth", 15.0f))
-        .setSubtitle(std::make_shared<TextWidget>("Enable adapter", 12.0f))
+        ->setTitle(std::make_shared<TextWidget>(fbx::xkit::tr("Bluetooth"), 15.0f))
+        .setSubtitle(std::make_shared<TextWidget>(fbx::xkit::tr("Enable adapter"), 12.0f))
         .setTrailing(bt_sw);
 
     // Device list — populated by ListDevices + DeviceFound broadcasts
     auto bt_device_col = std::make_shared<FlexColumn>(
         std::vector<std::shared_ptr<Widget>>{});
 
-    auto bt_scan_btn = std::make_shared<ButtonWidget>("Scan", [bt_device_col]() {
+    auto bt_scan_btn = std::make_shared<ButtonWidget>(fbx::xkit::tr("Scan"), [bt_device_col]() {
         if (!g_xbus) return;
         // Clear stale entries and trigger scan
         bt_device_col->clearChildren();
         bt_device_col->addChild(
-            std::make_shared<TextWidget>("Scanning…", 12.0f));
+            std::make_shared<TextWidget>(fbx::xkit::tr("Scanning…"), 12.0f));
         g_xbus->Call("com.freebsdx.Bluetooth",
             static_cast<uint32_t>(BluetoothOpcode::Scan), {},
             [](const XBusMessage&) {});
@@ -841,7 +842,7 @@ int main(int argc, char** argv) {
     bt_scan_btn->setPadding(12);
     auto tile_bt_scan = std::make_shared<ListTileWidget>();
     tile_bt_scan
-        ->setTitle(std::make_shared<TextWidget>("Devices", 15.0f))
+        ->setTitle(std::make_shared<TextWidget>(fbx::xkit::tr("Devices"), 15.0f))
         .setSubtitle(bt_device_col)
         .setTrailing(bt_scan_btn);
 
@@ -849,12 +850,12 @@ int main(int argc, char** argv) {
     // ── System ─────────────────────────────────────────────────────────────
     auto tile_about = std::make_shared<ListTileWidget>();
     tile_about
-        ->setTitle(std::make_shared<TextWidget>("About This Device", 15.0f))
+        ->setTitle(std::make_shared<TextWidget>(fbx::xkit::tr("About This Device"), 15.0f))
         .setSubtitle(std::make_shared<TextWidget>("FreeBSD-X 1.0 on " + os_release(), 12.0f));
 
     // The first-sign-in welcome (#41), whenever it's wanted again ("again": not a first
     // sign-in, so it leaves welcome.done alone).
-    auto welcome_btn = std::make_shared<ButtonWidget>("Run the Welcome", []() {
+    auto welcome_btn = std::make_shared<ButtonWidget>(fbx::xkit::tr("Run the Welcome"), []() {
         if (!g_xbus) return;
         ShellLaunchRequest r{};
         std::strncpy(r.app_id_, "com.freebsdx.welcome", sizeof(r.app_id_) - 1);
@@ -862,11 +863,11 @@ int main(int argc, char** argv) {
         g_xbus->Call("com.freebsdx.Shell", static_cast<uint32_t>(ShellOpcode::LaunchWithFile),
                      {reinterpret_cast<const uint8_t*>(&r), sizeof(r)}, nullptr);
     });
-    welcome_btn->setAccessibilityLabel("Run the welcome again");
+    welcome_btn->setAccessibilityLabel(fbx::xkit::tr("Run the welcome again"));
     auto tile_welcome = std::make_shared<ListTileWidget>();
     tile_welcome
-        ->setTitle(std::make_shared<TextWidget>("Run the welcome again", 15.0f))
-        .setSubtitle(std::make_shared<TextWidget>("The first-sign-in setup: name, Wi-Fi, look, picture, privacy, taskbar", 12.0f))
+        ->setTitle(std::make_shared<TextWidget>(fbx::xkit::tr("Run the welcome again"), 15.0f))
+        .setSubtitle(std::make_shared<TextWidget>(fbx::xkit::tr("The first-sign-in setup: name, Wi-Fi, look, picture, privacy, taskbar"), 12.0f))
         .setTrailing(welcome_btn);
 
     // What the apps remember (their zoom, volume, recent colours, where their windows
@@ -874,27 +875,27 @@ int main(int argc, char** argv) {
     auto reset_row = std::make_shared<FlexColumn>();
     auto reset_note = std::make_shared<TextWidget>(
         "Puts back every app's own settings, window size and place. Your files, notes and contacts stay.", 12.0f);
-    auto reset_btn = std::make_shared<ButtonWidget>("Reset App Settings", [reset_row, reset_note]() {
+    auto reset_btn = std::make_shared<ButtonWidget>(fbx::xkit::tr("Reset App Settings"), [reset_row, reset_note]() {
         reset_row->clearChildren();
-        auto go = std::make_shared<ButtonWidget>("Reset Them", [reset_row, reset_note]() {
+        auto go = std::make_shared<ButtonWidget>(fbx::xkit::tr("Reset Them"), [reset_row, reset_note]() {
             reset_row->clearChildren();
             if (!g_xbus) return;
             g_xbus->Call("com.freebsdx.AppSettings", static_cast<uint32_t>(AppSettingsOpcode::ResetAll), {},
                 [reset_note](const XBusMessage&) {
-                    reset_note->setText("Done. Each app starts afresh the next time you open it.");
+                    reset_note->setText(fbx::xkit::tr("Done. Each app starts afresh the next time you open it."));
                 });
         });
-        auto no = std::make_shared<ButtonWidget>("Cancel", [reset_row]() { reset_row->clearChildren(); });
+        auto no = std::make_shared<ButtonWidget>(fbx::xkit::tr("Cancel"), [reset_row]() { reset_row->clearChildren(); });
         for (const auto& b : {go, no}) b->setPadding(12);
         reset_row->addChild(std::make_shared<Spacer>(1, 10));
-        reset_row->addChild(std::make_shared<TextWidget>("Reset what every app remembers? This can't be undone.", 13.0f));
+        reset_row->addChild(std::make_shared<TextWidget>(fbx::xkit::tr("Reset what every app remembers? This can't be undone."), 13.0f));
         reset_row->addChild(std::make_shared<Spacer>(1, 6));
         reset_row->addChild(std::make_shared<FlexRow>(std::vector<std::shared_ptr<Widget>>{
             go, std::make_shared<Spacer>(8, 1), no}));
     });
     reset_btn->setPadding(12);
     auto tile_reset = std::make_shared<ListTileWidget>();
-    tile_reset->setTitle(std::make_shared<TextWidget>("App Settings", 15.0f))
+    tile_reset->setTitle(std::make_shared<TextWidget>(fbx::xkit::tr("App Settings"), 15.0f))
         .setSubtitle(std::make_shared<FlexColumn>(std::vector<std::shared_ptr<Widget>>{
             reset_note, std::make_shared<Spacer>(1, 8), reset_btn, reset_row}));
 
@@ -902,14 +903,14 @@ int main(int argc, char** argv) {
     auto folder_col = std::make_shared<FlexColumn>();
     g_load_folders = [folder_col]() {
         folder_col->clearChildren();
-        auto none = std::make_shared<TextWidget>("No app has one.", 12.0f);
+        auto none = std::make_shared<TextWidget>(fbx::xkit::tr("No app has one."), 12.0f);
         folder_col->addChild(none);
         askFolder(0, [folder_col, none](const MediaFolderEntry& e) {
             none->setVisibility(false);
             const std::string app = e.app_;
             const std::string name = app == "musicplayer" ? "Music Player" : app == "videoplayer" ? "Video Player" : app == "imageviewer" ? "Image Viewer" : app;
             auto text = std::make_shared<TextWidget>(name + " may read " + e.folder_, 13.0f);
-            auto stop = std::make_shared<ButtonWidget>("Take Back", [app]() {
+            auto stop = std::make_shared<ButtonWidget>(fbx::xkit::tr("Take Back"), [app]() {
                 if (!g_xbus) return;
                 MediaFolderEntry r{};
                 std::strncpy(r.app_, app.c_str(), sizeof(r.app_) - 1);
@@ -925,7 +926,7 @@ int main(int argc, char** argv) {
         });
     };
     auto tile_folders = std::make_shared<ListTileWidget>();
-    tile_folders->setTitle(std::make_shared<TextWidget>("Folders Apps May Read", 15.0f)).setSubtitle(folder_col);
+    tile_folders->setTitle(std::make_shared<TextWidget>(fbx::xkit::tr("Folders Apps May Read"), 15.0f)).setSubtitle(folder_col);
 
 
     // ── Developer access ───────────────────────────────────────────────────
@@ -938,25 +939,25 @@ int main(int argc, char** argv) {
     });
     auto tile_dev_capture = std::make_shared<ListTileWidget>();
     tile_dev_capture
-        ->setTitle(std::make_shared<TextWidget>("Screen Capture from the Terminal", 15.0f))
-        .setSubtitle(std::make_shared<TextWidget>("xscreenshot may save what's on the screen. Each capture is shown.", 12.0f))
+        ->setTitle(std::make_shared<TextWidget>(fbx::xkit::tr("Screen Capture from the Terminal"), 15.0f))
+        .setSubtitle(std::make_shared<TextWidget>(fbx::xkit::tr("xscreenshot may save what's on the screen. Each capture is shown."), 12.0f))
         .setTrailing(dev_capture_sw);
     // ── USB sticks and cards ───────────────────────────────────────────────
     auto sticks_sw = std::make_shared<SwitchWidget>(false, [](bool on) { cfg_set("sticks.open", on ? "1" : "0"); });
-    sticks_sw->setAccessibilityLabel("Open USB sticks and cards when they're plugged in");
+    sticks_sw->setAccessibilityLabel(fbx::xkit::tr("Open USB sticks and cards when they're plugged in"));
     auto tile_sticks = std::make_shared<ListTileWidget>();
     tile_sticks
-        ->setTitle(std::make_shared<TextWidget>("Open them when they're plugged in", 15.0f))
-        .setSubtitle(std::make_shared<TextWidget>("Off: you're asked each time. Nothing on one ever starts by itself.", 12.0f))
+        ->setTitle(std::make_shared<TextWidget>(fbx::xkit::tr("Open them when they're plugged in"), 15.0f))
+        .setSubtitle(std::make_shared<TextWidget>(fbx::xkit::tr("Off: you're asked each time. Nothing on one ever starts by itself."), 12.0f))
         .setTrailing(sticks_sw);
 
 
     // ── Power ──────────────────────────────────────────────────────────────
     // Battery status — label updated from GetPowerState on connect.
-    auto battery_label = std::make_shared<TextWidget>("Battery: —", 12.0f);
+    auto battery_label = std::make_shared<TextWidget>(fbx::xkit::tr("Battery: —"), 12.0f);
     auto tile_battery = std::make_shared<ListTileWidget>();
     tile_battery
-        ->setTitle(std::make_shared<TextWidget>("Battery", 15.0f))
+        ->setTitle(std::make_shared<TextWidget>(fbx::xkit::tr("Battery"), 15.0f))
         .setSubtitle(battery_label);
 
     // Sleep timeout — Never / 5 m / 15 m / 30 m / 1 hr, as a compact stepper
@@ -985,14 +986,14 @@ int main(int argc, char** argv) {
         return st;
     };
     auto sleep_stepper = sleepStepper(PowerSource::PluggedIn), sleep_stepper_battery = sleepStepper(PowerSource::OnBattery);
-    auto sleep_title = std::make_shared<TextWidget>("Sleep After, Plugged In", 15.0f);
+    auto sleep_title = std::make_shared<TextWidget>(fbx::xkit::tr("Sleep After, Plugged In"), 15.0f);
     auto tile_sleep = std::make_shared<ListTileWidget>();
     tile_sleep
         ->setTitle(sleep_title)
         .setSubtitle(sleep_stepper);
     auto tile_sleep_battery = std::make_shared<ListTileWidget>();
     tile_sleep_battery
-        ->setTitle(std::make_shared<TextWidget>("Sleep After, On Battery", 15.0f))
+        ->setTitle(std::make_shared<TextWidget>(fbx::xkit::tr("Sleep After, On Battery"), 15.0f))
         .setSubtitle(sleep_stepper_battery);
     g_sleep_now = [sleep_stepper, sleep_stepper_battery](uint32_t plugged, uint32_t battery) {
         for (int i = 0; i < 5; ++i) {
@@ -1017,11 +1018,11 @@ int main(int argc, char** argv) {
     });
     auto tile_lid = std::make_shared<ListTileWidget>();
     tile_lid
-        ->setTitle(std::make_shared<TextWidget>("When Lid Closes", 15.0f))
+        ->setTitle(std::make_shared<TextWidget>(fbx::xkit::tr("When Lid Closes"), 15.0f))
         .setSubtitle(lid_row);
 
     // Power action buttons
-    auto btn_sleep = std::make_shared<ButtonWidget>("Sleep", [](){
+    auto btn_sleep = std::make_shared<ButtonWidget>(fbx::xkit::tr("Sleep"), [](){
         if (!g_xbus) return;
         g_xbus->Call("com.freebsdx.Power",
             static_cast<uint32_t>(PowerOpcode::Suspend), {}, [](const XBusMessage&) {});
@@ -1035,7 +1036,7 @@ int main(int argc, char** argv) {
             if (g_xbus) g_xbus->Call(service, op, {}, [](const XBusMessage&) {});
             power_ask->clearChildren();
         });
-        auto no = std::make_shared<ButtonWidget>("Cancel", [power_ask]() { power_ask->clearChildren(); });
+        auto no = std::make_shared<ButtonWidget>(fbx::xkit::tr("Cancel"), [power_ask]() { power_ask->clearChildren(); });
         for (const auto& b : {go, no}) b->setPadding(12);
         power_ask->addChild(std::make_shared<Spacer>(1, 10));
         power_ask->addChild(label);
@@ -1043,11 +1044,11 @@ int main(int argc, char** argv) {
         power_ask->addChild(std::make_shared<FlexRow>(std::vector<std::shared_ptr<Widget>>{
             go, std::make_shared<Spacer>(8, 1), no}));
     };
-    auto btn_restart = std::make_shared<ButtonWidget>("Restart", [askPower](){
+    auto btn_restart = std::make_shared<ButtonWidget>(fbx::xkit::tr("Restart"), [askPower](){
         askPower("Restart the computer? Save your work first.", "Restart Now", "com.freebsdx.Power",
                  static_cast<uint32_t>(PowerOpcode::Reboot));
     });
-    auto btn_shutdown = std::make_shared<ButtonWidget>("Shut Down", [askPower](){
+    auto btn_shutdown = std::make_shared<ButtonWidget>(fbx::xkit::tr("Shut Down"), [askPower](){
         askPower("Shut the computer down? Save your work first.", "Shut Down Now", "com.freebsdx.System",
                  static_cast<uint32_t>(SystemOpcode::Shutdown));
     });
@@ -1063,7 +1064,7 @@ int main(int argc, char** argv) {
 
 
     // ── Power Profiles ─────────────────────────────────────────────────────────
-    auto cpu_freq_label = std::make_shared<TextWidget>("CPU: — MHz", 12.0f);
+    auto cpu_freq_label = std::make_shared<TextWidget>(fbx::xkit::tr("CPU: — MHz"), 12.0f);
     cpu_freq_label->setColor(Color{0.55f, 0.55f, 0.6f, 1.0f});
 
     auto profile_group = RadioGroupController::create();
@@ -1081,7 +1082,7 @@ int main(int argc, char** argv) {
 
     auto tile_profile = std::make_shared<ListTileWidget>();
     tile_profile
-        ->setTitle(std::make_shared<TextWidget>("CPU Power Profile", 15.0f))
+        ->setTitle(std::make_shared<TextWidget>(fbx::xkit::tr("CPU Power Profile"), 15.0f))
         .setSubtitle(profile_row);
 
     auto tile_cpu_freq = std::make_shared<ListTileWidget>();
@@ -1089,7 +1090,7 @@ int main(int argc, char** argv) {
 
 
     // ── Seats ──────────────────────────────────────────────────────────────────
-    auto seats_label = std::make_shared<TextWidget>("Loading seat information…", 12.0f);
+    auto seats_label = std::make_shared<TextWidget>(fbx::xkit::tr("Loading seat information…"), 12.0f);
     seats_label->setColor(Color{0.55f, 0.55f, 0.6f, 1.0f});
 
     auto tile_seats_info = std::make_shared<ListTileWidget>();
@@ -1129,7 +1130,7 @@ int main(int argc, char** argv) {
     });
     auto tile_lock_bg = std::make_shared<ListTileWidget>();
     tile_lock_bg
-        ->setTitle(std::make_shared<TextWidget>("Background", 15.0f))
+        ->setTitle(std::make_shared<TextWidget>(fbx::xkit::tr("Background"), 15.0f))
         .setSubtitle(lock_bg_row);
 
     static const uint32_t kOffSeconds[] = {0, 2*60, 5*60, 10*60, 30*60};
@@ -1149,14 +1150,14 @@ int main(int argc, char** argv) {
         return g;
     };
     auto off_group = offGroup(PowerSource::PluggedIn), off_group_battery = offGroup(PowerSource::OnBattery);
-    auto off_title = std::make_shared<TextWidget>("Turn Screen Off After, Plugged In", 15.0f);
+    auto off_title = std::make_shared<TextWidget>(fbx::xkit::tr("Turn Screen Off After, Plugged In"), 15.0f);
     auto tile_screen_off = std::make_shared<ListTileWidget>();
     tile_screen_off
         ->setTitle(off_title)
         .setSubtitle(radio_row(off_group, {"Never", "2 m", "5 m", "10 m", "30 m"}));
     auto tile_screen_off_battery = std::make_shared<ListTileWidget>();
     tile_screen_off_battery
-        ->setTitle(std::make_shared<TextWidget>("Turn Screen Off After, On Battery", 15.0f))
+        ->setTitle(std::make_shared<TextWidget>(fbx::xkit::tr("Turn Screen Off After, On Battery"), 15.0f))
         .setSubtitle(radio_row(off_group_battery, {"Never", "2 m", "5 m", "10 m", "30 m"}));
     g_off_now = [off_group, off_group_battery, off_known](uint32_t plugged, uint32_t battery) {
         *off_known = false;
@@ -1174,11 +1175,11 @@ int main(int argc, char** argv) {
 
     auto tile_lock_timeout = std::make_shared<ListTileWidget>();
     tile_lock_timeout
-        ->setTitle(std::make_shared<TextWidget>("Lock Screen After", 15.0f))
+        ->setTitle(std::make_shared<TextWidget>(fbx::xkit::tr("Lock Screen After"), 15.0f))
         .setSubtitle(lock_row);
 
     auto btn_lock_now = std::make_shared<ButtonWidget>(
-        std::make_shared<TextWidget>("Lock Now", 14.0f),
+        std::make_shared<TextWidget>(fbx::xkit::tr("Lock Now"), 14.0f),
         []() {
             if (!g_xbus) return;
             g_xbus->Call("com.freebsdx.Lock",
@@ -1238,7 +1239,7 @@ int main(int argc, char** argv) {
     // ── Asked from another app (the Assistant): "ask:dark=1" ────────────────
     // Any app may send one, so nothing changes until the person presses Allow
     // here, in Settings' own window; the card says what would change.
-    auto ask_text = std::make_shared<TextWidget>("", 15.0f);
+    auto ask_text = std::make_shared<TextWidget>(fbx::xkit::tr(""), 15.0f);
     ask_text->setFlexGrow(1.0f);
     auto asked = std::make_shared<std::function<void()>>();
     auto asker = std::make_shared<std::string>();         // its reply number, if it gave one
@@ -1247,7 +1248,7 @@ int main(int argc, char** argv) {
     // height (xkit lays out hidden widgets, buttons and all) and push the window down.
     auto ask_slot = std::make_shared<FlexColumn>();
     ask_slot->setCrossAxisAlignment(CrossAxisAlignment::Stretch);
-    auto allow_btn = std::make_shared<ButtonWidget>("Allow", [asked, asker, ask_slot] {
+    auto allow_btn = std::make_shared<ButtonWidget>(fbx::xkit::tr("Allow"), [asked, asker, ask_slot] {
         ask_slot->clearChildren();
         if (*asked) (*asked)();
         if (*asked) answer_asker(*asker, true);
@@ -1257,7 +1258,7 @@ int main(int argc, char** argv) {
     allow_btn->setPadding(10);
     allow_btn->setBackgroundColor(ThemeRole::AccentFill);
     allow_btn->setColor(ThemeRole::OnAccent);
-    auto deny_btn = std::make_shared<ButtonWidget>("Don't Allow", [asked, asker, ask_slot] {
+    auto deny_btn = std::make_shared<ButtonWidget>(fbx::xkit::tr("Don't Allow"), [asked, asker, ask_slot] {
         ask_slot->clearChildren();
         if (*asked) answer_asker(*asker, false);
         *asked = nullptr;
@@ -1354,7 +1355,7 @@ int main(int argc, char** argv) {
          wallpaper_path_input, wallpaper_fit, wp_chooser_req, dev_capture_sw, sticks_sw,
          a11y_show, a11y_text_seg, scale_seg, open](XBusClient& xbus) {
             g_xbus = settings::g_bus = &xbus;
-            XApplication::setTitle("Settings");
+            XApplication::setTitle(fbx::xkit::tr("Settings"));
             moved.start(frame);
             advanced.start(frame);
             accounts.start(frame);
@@ -1465,7 +1466,7 @@ int main(int argc, char** argv) {
                 }
                 if (!pg.valid_ && pg.total_ == 0)
                     stream_col->addChild(
-                        std::make_shared<TextWidget>("No active streams", 12.0f));
+                        std::make_shared<TextWidget>(fbx::xkit::tr("No active streams"), 12.0f));
             };
 
             // Fetch master volume and initialise slider + mute toggle.
@@ -1578,7 +1579,7 @@ int main(int argc, char** argv) {
                             lbl += "  " + std::string(st.ip_address_);
                         vpn_status_label->setText(lbl);
                     } else {
-                        vpn_status_label->setText("Not connected");
+                        vpn_status_label->setText(fbx::xkit::tr("Not connected"));
                     }
                 } else if (svc == "com.freebsdx.Network" &&
                         op == static_cast<uint32_t>(NetworkOpcode::NetworkChanged)) {
@@ -1591,7 +1592,7 @@ int main(int argc, char** argv) {
                                         + "  " + std::string(st.ip_address_);
                         wifi_status_label->setText(lbl);
                     } else {
-                        wifi_status_label->setText("Not connected");
+                        wifi_status_label->setText(fbx::xkit::tr("Not connected"));
                     }
                     if (!g_xbus) return;
                     // The last scan's results: a new scan ends with NetworkChanged
@@ -1634,7 +1635,7 @@ int main(int argc, char** argv) {
                             lbl += "  " + std::string(st.ip_address_);
                         vpn_status_label->setText(lbl);
                     } else {
-                        vpn_status_label->setText("Not connected");
+                        vpn_status_label->setText(fbx::xkit::tr("Not connected"));
                     }
                 });
 
@@ -1664,7 +1665,7 @@ int main(int argc, char** argv) {
                                         + "  " + std::string(st.ip_address_);
                         wifi_status_label->setText(lbl);
                     } else {
-                        wifi_status_label->setText("Not connected");
+                        wifi_status_label->setText(fbx::xkit::tr("Not connected"));
                     }
                 });
 
@@ -1821,7 +1822,7 @@ int main(int argc, char** argv) {
                             txt += "  focus=" + std::to_string(sp.active_surface_);
                         seats_label->setText(txt);
                     } else {
-                        seats_label->setText("No seats detected");
+                        seats_label->setText(fbx::xkit::tr("No seats detected"));
                     }
                 });
 

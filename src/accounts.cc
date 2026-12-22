@@ -1,4 +1,5 @@
 #include "accounts.h"
+#include "xkit/translator.h"
 #include "shared/icons.h"
 #include "xkit/application.h"
 #include "xkit/dialog.h"
@@ -249,7 +250,7 @@ Page Accounts::page() {
         g_bus->Call("com.freebsdx.FileChooser", static_cast<uint32_t>(FileChooserOpcode::OpenFile),
                     {reinterpret_cast<const uint8_t*>(&req), sizeof(req)}, nullptr);
     });
-    browse->setAccessibilityLabel("Choose a picture of yours");
+    browse->setAccessibilityLabel(fbx::xkit::tr("Choose a picture of yours"));
     auto none = button("No Picture", [this] { choose(""); });
     auto pictures = line(drawings, 10);
 
@@ -265,7 +266,7 @@ Page Accounts::page() {
             say(name_says_, res == 0 ? "Saved." : why(res));
         });
     }, 72);
-    save_name->setAccessibilityLabel("Save your name");
+    save_name->setAccessibilityLabel(fbx::xkit::tr("Save your name"));
 
     // ── Your password ──
     current_ = field("Current password", true);
@@ -281,7 +282,7 @@ Page Accounts::page() {
     new_password_ = field("Password", true);
     new_again_ = field("Password again", true);
     new_admin_ = std::make_shared<SwitchWidget>(false);
-    new_admin_->setAccessibilityLabel("Administrator");
+    new_admin_->setAccessibilityLabel(fbx::xkit::tr("Administrator"));
     add_ = button("Add Person", [this] { addPerson(); }, 120);
     add_form_ = column({text("Add a person", 15.0f), new_login_, new_name_, new_password_, new_again_,
                         line({new_admin_, text("Administrator: can add and remove people, and change the system", 12.0f)}),
@@ -386,8 +387,8 @@ void Accounts::changePassword() {
     call(kService, AccountsOpcode::SetPassword, r, [this](const XBusMessage& m) {
         const int32_t res = as<AccountResult>(m).result_;
         change_password_->setEnabled(true);
-        current_->setText("");
-        if (res == 0) { next_->setText(""); again_->setText(""); }
+        current_->setText(fbx::xkit::tr(""));
+        if (res == 0) { next_->setText(fbx::xkit::tr("")); again_->setText(fbx::xkit::tr("")); }
         say(password_says_, res == 0 ? "Your password has been changed." : why(res));
     });
     std::memset(&r, 0, sizeof(r));
@@ -408,7 +409,7 @@ void Accounts::addPerson() {
         const int32_t res = as<AccountResult>(m).result_;
         add_->setEnabled(true);
         if (res == 0) {
-            for (const auto& f : {new_login_, new_name_, new_password_, new_again_}) f->setText("");
+            for (const auto& f : {new_login_, new_name_, new_password_, new_again_}) f->setText(fbx::xkit::tr(""));
             new_admin_->setValue(false);
         }
         say(add_says_, res == 0 ? "Added " + name + ". They can sign in now." : why(res));

@@ -52,6 +52,7 @@ private:
 
     std::shared_ptr<DropdownWidget> layout_;
     std::shared_ptr<SegmentedControlWidget> language_, delay_, rate_;
+    std::shared_ptr<SegmentedControlWidget> words_;   // the desktop's language (kDesktopLocales)
     std::vector<std::string> languages_;         // their names for the service
     fbx::shared::KeyRepeatState repeat_{};
     std::shared_ptr<FlexColumn> shortcuts_;

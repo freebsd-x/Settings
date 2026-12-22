@@ -1,6 +1,7 @@
 #pragma once
 // What every page of Settings is made of.
 #include "xkit/theme.h"
+#include "xkit/translator.h"
 #include "xkit/widget.h"
 #include "xkit/xbus_client.h"
 #include <cstring>
@@ -22,7 +23,9 @@ struct Row { std::string id; W widget; };
 struct Section { std::string title; std::vector<Row> rows; };
 struct Page { std::string id, icon, title; std::vector<Section> sections; };
 
-inline std::shared_ptr<TextWidget> text(const std::string& s, float size = 13.0f) { return std::make_shared<TextWidget>(s, size); }
+// (Settings' words are given in English: shown in the desktop's language. What isn't in
+// the catalog, as a name or a number, is shown as it is.)
+inline std::shared_ptr<TextWidget> text(const std::string& s, float size = 13.0f) { return std::make_shared<TextWidget>(fbx::xkit::tr(s), size); }
 // A text field on a card: a box of its own, darker (lighter) than the card it's on,
 // or it can't be seen there.
 inline void boxed(TextInputWidget& f) {
@@ -39,7 +42,7 @@ inline std::shared_ptr<ListTileWidget> tile(const std::string& title, const std:
     t->setTitle(text(title, 15.0f));
     if (!what.empty()) t->setSubtitle(text(what, 12.0f));
     if (at_right) {
-        if (at_right->accessibilityLabel().empty()) at_right->setAccessibilityLabel(title);
+                if (at_right->accessibilityLabel().empty()) at_right->setAccessibilityLabel(fbx::xkit::tr(title));
         t->setTrailing(std::move(at_right));
     }
     return t;

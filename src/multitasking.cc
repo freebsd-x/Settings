@@ -1,4 +1,5 @@
 #include "multitasking.h"
+#include "xkit/translator.h"
 #include "shared/icons.h"
 #include "shared/protocol.h"
 #include "xkit/application.h"
@@ -36,7 +37,7 @@ Page Multitasking::page() {
 
 Section Multitasking::taskbar() {
     auto on = std::make_shared<SwitchWidget>(true, [](bool v) { set("taskbar.weather", v); });
-    on->setAccessibilityLabel("Weather and widgets button on the taskbar");
+    on->setAccessibilityLabel(fbx::xkit::tr("Weather and widgets button on the taskbar"));
     switches_.push_back({"taskbar.weather", on});
     return {"Taskbar", {{"taskbarweather", tile("Weather and widgets", "The weather at the left of the taskbar; choose it, or press Super+W, for the widgets board", on)}}};
 }

@@ -2,6 +2,7 @@
 #include "shared/logger.h"
 #include "shared/settings_index.h"
 #include "xkit/application.h"
+#include "xkit/translator.h"
 #include <algorithm>
 #include "shared/icons.h"
 
@@ -13,6 +14,7 @@ constexpr const char* kApp = "com.freebsdx.settings";
 }  // namespace
 
 Frame::Frame(std::vector<Page> pages) : pages_(std::move(pages)) {
+    for (Page& p : pages_) p.title = fbx::xkit::tr(p.title);   // (in the desktop's language)
     // (The desktop's search offers these too.)
     for (const auto& s : ::find::kSettings)
         if (std::string_view(s.app) == kApp && !find(s.section)) LOG_WARN("Settings: '{}' is in the list, but on no page", s.section);
@@ -34,8 +36,8 @@ bool Frame::shown(const Page& p) const {
 
 W Frame::build() {
     field_ = std::make_shared<TextInputWidget>();
-    field_->setPlaceholder("Find a setting");
-    field_->setAccessibilityLabel("Find a setting");
+    field_->setPlaceholder(fbx::xkit::tr("Find a setting"));
+    field_->setAccessibilityLabel(fbx::xkit::tr("Find a setting"));
     field_->setFontSize(14.0f);
     field_->setFixedSize((kSide - 24) * textScale(), 36 * textScale());
     field_->setPadding(8);
@@ -45,17 +47,17 @@ W Frame::build() {
     field_->setOnSubmit([this](const std::string&) {
         if (field_->text().empty() || listed_.empty()) return;
         const auto first = listed_.front();
-        field_->setText("");
+        field_->setText(fbx::xkit::tr(""));
         go(first.second, first.first);
     });
 
     places_ = std::make_shared<ListViewWidget>();
     places_->setPlain(true);
-    places_->setAccessibilityLabel("Settings");
+    places_->setAccessibilityLabel(fbx::xkit::tr("Settings"));
     places_->setOnOpen([this](size_t i) {
         if (i >= listed_.size()) return;
         const auto to = listed_[i];
-        field_->setText("");
+        field_->setText(fbx::xkit::tr(""));
         go(to.second, to.first);
     });
     none_ = text("Nothing is called that.", 13.0f);
@@ -72,7 +74,7 @@ W Frame::build() {
 
     back_ = std::make_shared<ButtonWidget>(ICON_ARROW_LEFT, [this] { back(); });
     back_->setPadding(8);
-    back_->setAccessibilityLabel("Back");
+    back_->setAccessibilityLabel(fbx::xkit::tr("Back"));
     title_ = text("", 24.0f);
     auto head = line({back_, title_}, 12);
     head->setPadding(14);
@@ -100,7 +102,7 @@ W Frame::build() {
             return true;
         }
         if (e.value_a_ == 105 && (e.modifiers_ & 4u)) { back(); return true; }            // Alt+←
-        if (e.value_a_ == 1 && !field_->text().empty()) { field_->setText(""); this->list(); return true; }     // Esc
+        if (e.value_a_ == 1 && !field_->text().empty()) { field_->setText(fbx::xkit::tr("")); this->list(); return true; }     // Esc
         return false;
     });
     return root_;
@@ -110,7 +112,7 @@ void Frame::open(const std::string& what) {
     if (what.empty()) return;
     const auto at = find(what);
     if (!at) { LOG_WARN("Settings: there's no '{}'", what); return; }
-    field_->setText("");
+    field_->setText(fbx::xkit::tr(""));
     go(at->page, at->row);
 }
 
