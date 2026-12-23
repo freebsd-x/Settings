@@ -160,6 +160,10 @@ static void show_scale(SegmentedControlWidget& seg, const XBusMessage& m) {
 
 // The folders given to players, one after the other.
 static std::function<void()> g_load_folders;
+// The Bluetooth page's device list, asked for again when a device is found or
+// changes; and its line under it ("Scanning…" while a scan runs).
+static std::function<void()> g_load_bt_devices;
+static std::function<void(const BluetoothState&)> g_bt_state;
 static void askFolder(uint32_t index, std::function<void(const MediaFolderEntry&)> each) {
     if (!g_xbus) return;
     g_xbus->Call("com.freebsdx.MediaFolder", static_cast<uint32_t>(MediaFolderOpcode::List),
@@ -829,12 +833,18 @@ int main(int argc, char** argv) {
     auto bt_device_col = std::make_shared<FlexColumn>(
         std::vector<std::shared_ptr<Widget>>{});
 
-    auto bt_scan_btn = std::make_shared<ButtonWidget>(fbx::xkit::tr("Scan"), [bt_device_col]() {
+    // Under the list: "Scanning…" from Scan until the adapter says the scan is over.
+    auto bt_scan_note = std::make_shared<TextWidget>("", 12.0f);
+    g_bt_state = [bt_scan_note, bt_sw](const BluetoothState& st) {
+        bt_sw->setValue(st.enabled_ != 0);
+        bt_scan_note->setText(st.scanning_ ? fbx::xkit::tr("Scanning…") : "");
+    };
+    auto bt_scan_btn = std::make_shared<ButtonWidget>(fbx::xkit::tr("Scan"), []() {
         if (!g_xbus) return;
-        // Clear stale entries and trigger scan
-        bt_device_col->clearChildren();
-        bt_device_col->addChild(
-            std::make_shared<TextWidget>(fbx::xkit::tr("Scanning…"), 12.0f));
+        BluetoothState st{};
+        st.enabled_ = 1;
+        st.scanning_ = 1;
+        if (g_bt_state) g_bt_state(st);
         g_xbus->Call("com.freebsdx.Bluetooth",
             static_cast<uint32_t>(BluetoothOpcode::Scan), {},
             [](const XBusMessage&) {});
@@ -844,7 +854,7 @@ int main(int argc, char** argv) {
     auto tile_bt_scan = std::make_shared<ListTileWidget>();
     tile_bt_scan
         ->setTitle(std::make_shared<TextWidget>(fbx::xkit::tr("Devices"), 15.0f))
-        .setSubtitle(bt_device_col)
+        .setSubtitle(std::make_shared<FlexColumn>(std::vector<std::shared_ptr<Widget>>{bt_device_col, bt_scan_note}))
         .setTrailing(bt_scan_btn);
 
 
@@ -1508,6 +1518,20 @@ int main(int argc, char** argv) {
                 std::string svc(bcast.service_name_);
                 uint32_t op = bcast.opcode_;
 
+                // ── Bluetooth: a device found or changed; the adapter's power or scan ──
+                if (svc == "com.freebsdx.Bluetooth") {
+                    if (op == static_cast<uint32_t>(BluetoothOpcode::DeviceFound) ||
+                        op == static_cast<uint32_t>(BluetoothOpcode::DeviceChanged)) {
+                        if (g_load_bt_devices) g_load_bt_devices();
+                    } else if (op == static_cast<uint32_t>(BluetoothOpcode::StateChanged)) {
+                        BluetoothState st{};
+                        std::memcpy(&st, bcast.payload_, sizeof(st));
+                        if (g_bt_state) g_bt_state(st);
+                        if (g_load_bt_devices) g_load_bt_devices();
+                    }
+                    return;
+                }
+
                 if (svc == "com.freebsdx.NightLight" && op == static_cast<uint32_t>(NightLightOpcode::StateChanged)) {
                     NightLightState st{};
                     std::memcpy(&st, bcast.payload_, sizeof(st));
@@ -1684,30 +1708,40 @@ int main(int argc, char** argv) {
                     frame.hide("bluetooth", !st.present_);
                 });
 
-            // Load page 0 of known devices (and recurse for further pages)
-            // (Kept: its answers come after this has ended.)
-            static std::function<void(uint32_t)> load_bt_page;
-            load_bt_page = [bt_device_col](uint32_t page) {
-                if (!g_xbus) return;
-                uint32_t pg = page;
-                g_xbus->Call("com.freebsdx.Bluetooth",
-                    static_cast<uint32_t>(BluetoothOpcode::ListDevices),
-                    {reinterpret_cast<const uint8_t*>(&pg), sizeof(pg)},
-                    [bt_device_col, page](const XBusMessage& resp) {
-                        BluetoothDevicePage pg_resp{};
-                        std::memcpy(&pg_resp, resp.payload_, sizeof(pg_resp));
-                        for (uint32_t i = 0; i < pg_resp.count_; ++i) {
-                            const auto& dev = pg_resp.devices_[i];
-                            std::string lbl = std::string(dev.name_) +
-                                (dev.connected_ ? "  " ICON_DOT : "  " ICON_RING);
-                            bt_device_col->addChild(
-                                std::make_shared<TextWidget>(lbl, 12.0f));
-                        }
-                        if (pg_resp.has_more_)
-                            load_bt_page(page + 1);
-                    });
+            // The known and found devices, a page each. Asked again whenever one is
+            // found or changes (the broadcasts below), so a newer answer wins: an
+            // older one still coming in is dropped.
+            g_load_bt_devices = [bt_device_col]() {
+                static uint32_t asked = 0;
+                const uint32_t mine = ++asked;
+                static std::function<void(uint32_t)> fetch;
+                fetch = [bt_device_col, mine](uint32_t page) {
+                    if (!g_xbus) return;
+                    g_xbus->Call("com.freebsdx.Bluetooth",
+                        static_cast<uint32_t>(BluetoothOpcode::ListDevices),
+                        {reinterpret_cast<const uint8_t*>(&page), sizeof(page)},
+                        [bt_device_col, mine, page](const XBusMessage& resp) {
+                            if (mine != asked) return;
+                            BluetoothDevicePage pg_resp{};
+                            std::memcpy(&pg_resp, resp.payload_, sizeof(pg_resp));
+                            if (page == 0) bt_device_col->clearChildren();
+                            for (uint32_t i = 0; i < pg_resp.count_ && i < 1; ++i) {
+                                const auto& dev = pg_resp.devices_[i];
+                                const std::string name = dev.name_[0] ? dev.name_ : dev.addr_.str_;
+                                const std::string state = dev.connected_ ? fbx::xkit::tr("Connected")
+                                                        : dev.paired_    ? fbx::xkit::tr("Paired") : "";
+                                bt_device_col->addChild(std::make_shared<TextWidget>(
+                                    name + (dev.connected_ ? "  " ICON_DOT : "  " ICON_RING) +
+                                    (state.empty() ? "" : "  " + state), 12.0f));
+                            }
+                            if (page == 0 && pg_resp.total_ == 0)
+                                bt_device_col->addChild(std::make_shared<TextWidget>(fbx::xkit::tr("No devices"), 12.0f));
+                            if (pg_resp.has_more_) fetch(page + 1);
+                        });
+                };
+                fetch(0);
             };
-            load_bt_page(0);
+            g_load_bt_devices();
 
             // Initialise brightness slider from current hardware level.
             g_xbus->Call("com.freebsdx.Backlight",
