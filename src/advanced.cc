@@ -389,7 +389,7 @@ std::vector<Section> Advanced::network() {
             on->setAccessibilityLabel(fbx::xkit::trf("Join {0} by itself", {name}));
             add(l, tile(name, joined({fbx::xkit::tr(p.security_type_ ? "With a password" : "Open to all"), p.last_connected_ ? fbx::xkit::trf("Last used {0}", {when(p.last_connected_)}) : ""}),
                         line({button("Forget", asks(fbx::xkit::trf("Forget {0}?", {name}), "Its password has to be typed again to join it.", "Forget",
-                                                    [name] { SavedWifiForgetRequest r{}; put(r.ssid_, name); call("SavedWifi", SavedWifiOpcode::ForgetNetwork, r); }), "Forget " + name), on})));
+                                                    [name] { SavedWifiForgetRequest r{}; put(r.ssid_, name); call("SavedWifi", SavedWifiOpcode::ForgetNetwork, r); }), fbx::xkit::trf("Forget {0}", {name})), on})));
         });
     }, true);
     auto kind = std::make_shared<SegmentedControlWidget>(std::vector<std::string>{fbx::xkit::tr("Windows (SMB)"), fbx::xkit::tr("NFS")}, 0, nullptr, 130.0f);
