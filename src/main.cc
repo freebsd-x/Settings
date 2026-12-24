@@ -663,9 +663,8 @@ int main(int argc, char** argv) {
     auto wifi_status_label = std::make_shared<TextWidget>(fbx::xkit::tr("Not connected"), textSize(TextRole::Body));
     auto wifi_sw = std::make_shared<SwitchWidget>(true, [](bool v) {
         if (!g_xbus) return;
-        if (v) return; // enabling is implicit in Connect
-        g_xbus->Call("com.freebsdx.Network",
-            static_cast<uint32_t>(NetworkOpcode::Disconnect), {},
+        g_xbus->Call("com.freebsdx.Network",   // on again: back to the saved network
+            static_cast<uint32_t>(v ? NetworkOpcode::Reconnect : NetworkOpcode::TurnOff), {},
             [](const XBusMessage&) {});
     });
     auto tile_wifi = std::make_shared<ListTileWidget>();
@@ -1325,9 +1324,9 @@ int main(int argc, char** argv) {
                 bt_sw->setValue(on);
             };
         } else if (key == "wifi" && value == "off") {
-            doing = "disconnect from Wi-Fi";
+            doing = "turn Wi-Fi off";
             act = [wifi_sw] {
-                g_xbus->Call("com.freebsdx.Network", static_cast<uint32_t>(NetworkOpcode::Disconnect), {}, [](const XBusMessage&) {});
+                g_xbus->Call("com.freebsdx.Network", static_cast<uint32_t>(NetworkOpcode::TurnOff), {}, [](const XBusMessage&) {});
                 wifi_sw->setValue(false);
             };
         } else if (key == "wifi" && !value.empty() && value.size() < sizeof(WifiConnectRequest{}.ssid_)) {
@@ -1625,7 +1624,7 @@ int main(int argc, char** argv) {
                     NetworkStatus st{};
                     std::memcpy(&st, bcast.payload_, sizeof(st));
                     wifi_sw->setValue(st.is_connected_ != 0);
-                    wifi_sw->setDisabled(!st.is_connected_);    // (connecting is choosing a network)
+                    wifi_sw->setDisabled(!st.wifi_);
                     if (st.is_connected_) {
                         std::string lbl = std::string(st.current_ssid_)
                                         + "  " + std::string(st.ip_address_);
@@ -1698,7 +1697,7 @@ int main(int argc, char** argv) {
                     NetworkStatus st{};
                     std::memcpy(&st, resp.payload_, sizeof(st));
                     wifi_sw->setValue(st.is_connected_ != 0);
-                    wifi_sw->setDisabled(!st.is_connected_);    // (connecting is choosing a network)
+                    wifi_sw->setDisabled(!st.wifi_);
                     if (st.is_connected_) {
                         std::string lbl = std::string(st.current_ssid_)
                                         + "  " + std::string(st.ip_address_);
