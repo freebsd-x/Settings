@@ -17,6 +17,7 @@
 #include <thread>
 #include <cstdlib>
 #include <memory>
+#include <cerrno>
 #include <cstring>
 #include <iostream>
 #include "shared/icons.h"
@@ -164,6 +165,7 @@ static std::function<void()> g_load_folders;
 // changes; and its line under it ("Scanning…" while a scan runs).
 static std::function<void()> g_load_bt_devices;
 static std::function<void(const BluetoothState&)> g_bt_state;
+static std::function<void(const std::string&)> g_bt_note;     // a line under the list: why pairing didn't work
 static void askFolder(uint32_t index, std::function<void(const MediaFolderEntry&)> each) {
     if (!g_xbus) return;
     g_xbus->Call("com.freebsdx.MediaFolder", static_cast<uint32_t>(MediaFolderOpcode::List),
@@ -835,6 +837,7 @@ int main(int argc, char** argv) {
 
     // Under the list: "Scanning…" from Scan until the adapter says the scan is over.
     auto bt_scan_note = std::make_shared<TextWidget>("", 12.0f);
+    g_bt_note = [bt_scan_note](const std::string& why) { bt_scan_note->setText(why); };
     g_bt_state = [bt_scan_note, bt_sw](const BluetoothState& st) {
         bt_sw->setValue(st.enabled_ != 0);
         bt_scan_note->setText(st.scanning_ ? fbx::xkit::tr("Scanning…") : "");
@@ -1523,6 +1526,14 @@ int main(int argc, char** argv) {
                     if (op == static_cast<uint32_t>(BluetoothOpcode::DeviceFound) ||
                         op == static_cast<uint32_t>(BluetoothOpcode::DeviceChanged)) {
                         if (g_load_bt_devices) g_load_bt_devices();
+                    } else if (op == static_cast<uint32_t>(BluetoothOpcode::PairingDone)) {
+                        BluetoothPairingDone done{};
+                        std::memcpy(&done, bcast.payload_, sizeof(done));
+                        if (done.result_ != 0 && g_bt_note)
+                            g_bt_note(fbx::xkit::tr(done.result_ == -EHOSTDOWN
+                                ? "It didn't answer. Is it on, near, and ready to pair?"
+                                : "It wouldn't pair. Put it in pairing mode and try again."));
+                        if (g_load_bt_devices) g_load_bt_devices();
                     } else if (op == static_cast<uint32_t>(BluetoothOpcode::StateChanged)) {
                         BluetoothState st{};
                         std::memcpy(&st, bcast.payload_, sizeof(st));
@@ -1730,9 +1741,37 @@ int main(int argc, char** argv) {
                                 const std::string name = dev.name_[0] ? dev.name_ : dev.addr_.str_;
                                 const std::string state = dev.connected_ ? fbx::xkit::tr("Connected")
                                                         : dev.paired_    ? fbx::xkit::tr("Paired") : "";
-                                bt_device_col->addChild(std::make_shared<TextWidget>(
+                                auto label = std::make_shared<TextWidget>(
                                     name + (dev.connected_ ? "  " ICON_DOT : "  " ICON_RING) +
-                                    (state.empty() ? "" : "  " + state), 12.0f));
+                                    (state.empty() ? "" : "  " + state), 12.0f);
+                                // One button for what can be done next: Pair one never paired
+                                // (connecting pairs it), Connect a paired one, Disconnect.
+                                const auto op = dev.connected_ ? BluetoothOpcode::Disconnect
+                                              : dev.paired_    ? BluetoothOpcode::Connect : BluetoothOpcode::Pair;
+                                const char* word = op == BluetoothOpcode::Disconnect ? "Disconnect"
+                                                 : op == BluetoothOpcode::Connect    ? "Connect" : "Pair";
+                                const char* doing = op == BluetoothOpcode::Disconnect ? "Disconnecting…"
+                                                  : op == BluetoothOpcode::Connect    ? "Connecting…" : "Pairing…";
+                                const std::string addr = dev.addr_.str_;
+                                auto act = std::make_shared<ButtonWidget>(fbx::xkit::tr(word), nullptr);
+                                std::weak_ptr<ButtonWidget> weak = act;
+                                act->setOnPressed([weak, op, doing, addr]() {
+                                    if (!g_xbus) return;
+                                    if (auto b = weak.lock()) b->setText(fbx::xkit::tr(doing));
+                                    if (g_bt_note) g_bt_note("");
+                                    BluetoothDeviceRequest req{};
+                                    std::strncpy(req.addr_.str_, addr.c_str(), sizeof(req.addr_.str_) - 1);
+                                    g_xbus->Call("com.freebsdx.Bluetooth", static_cast<uint32_t>(op),
+                                                 {reinterpret_cast<const uint8_t*>(&req), sizeof(req)},
+                                                 [](const XBusMessage&) {});
+                                });
+                                act->setFixedSize(124, 30);
+                                act->setAccessibilityLabel(name + ", " + fbx::xkit::tr(word));
+                                auto row = std::make_shared<FlexRow>(std::vector<std::shared_ptr<Widget>>{
+                                    label, std::make_shared<Spacer>(12, 1, true), act});
+                                row->setCrossAxisAlignment(CrossAxisAlignment::Center);
+                                bt_device_col->addChild(std::make_shared<Spacer>(1, 4));
+                                bt_device_col->addChild(row);
                             }
                             if (page == 0 && pg_resp.total_ == 0)
                                 bt_device_col->addChild(std::make_shared<TextWidget>(fbx::xkit::tr("No devices"), 12.0f));
