@@ -135,9 +135,9 @@ Page Moved::keyboard() {
     }, 110.0f);
     words_->setAccessibilityLabel(fbx::xkit::tr("Language"));
     return {"keyboard", ICON_KEYBOARD, "Keyboard & Languages", {
-        {"Language", {{"words", choice("Language", column({text("The taskbar changes at once; each app, as it next opens", 12), words_}))}}},
-        {"Typing", {{"layout", choice("Keyboard Layout", column({text("Which letter is on which key", 12), layout_}))},
-                    {"language", choice("Input Language", column({text("What the letters you type become", 12), language_}))},
+        {"Language", {{"words", choice("Language", column({text("The taskbar changes at once; each app, as it next opens", textSize(TextRole::Body)), words_}))}}},
+        {"Typing", {{"layout", choice("Keyboard Layout", column({text("Which letter is on which key", textSize(TextRole::Body)), layout_}))},
+                    {"language", choice("Input Language", column({text("What the letters you type become", textSize(TextRole::Body)), language_}))},
                     {"", try_it}}},
         {"A Key Held Down", {{"repeat", choice("Wait before it repeats", delay_)}, {"", choice("How fast it repeats", rate_)}}},
         {"Keyboard Shortcuts", {{"shortcuts", shortcuts_}}},
@@ -198,7 +198,7 @@ void Moved::askShortcuts(uint32_t page) {
 
 Page Moved::time() {
     now_ = text("", 26.0f);
-    zone_now_ = text("", 13.0f);
+    zone_now_ = text("", textSize(TextRole::Body));
     hour12_ = std::make_shared<SegmentedControlWidget>(std::vector<std::string>{fbx::xkit::tr("12 hours (3:05 PM)"), fbx::xkit::tr("24 hours (15:05)")}, 0,
                                                        [](int i) { call("Timezone", TimezoneOpcode::SetHour12, i == 0 ? 1u : 0u); }, 160.0f);
     zone_field_ = std::make_shared<TextInputWidget>();
@@ -221,7 +221,7 @@ Page Moved::time() {
     showZones();
     return {"time", ICON_CLOCK, "Date & Time", {
         {"", {{"", column({now_, zone_now_}, 4)}}},
-        {"Clock", {{"hour12", choice("12 or 24 Hours", column({text("On the taskbar, the lock screen and in the notifications", 12), hour12_}))}}},
+        {"Clock", {{"hour12", choice("12 or 24 Hours", column({text("On the taskbar, the lock screen and in the notifications", textSize(TextRole::Body)), hour12_}))}}},
         {"Time Zone", {{"timezone", column({zone_field_, list})}}},
     }};
 }
@@ -276,10 +276,10 @@ std::vector<Section> Moved::notifications() {
         r.duration_ = static_cast<uint32_t>(std::max(0, dnd_for_->selected()));
         call("DoNotDisturb", DoNotDisturbOpcode::SetState, r);
     });
-    dnd_until_ = text("No cards and no sounds. What comes is in the list.", 12.0f);
+    dnd_until_ = text("No cards and no sounds. What comes is in the list.", textSize(TextRole::Body));
     dnd_->setAccessibilityLabel(fbx::xkit::tr("Do Not Disturb"));
     auto quiet = std::make_shared<ListTileWidget>();
-    quiet->setTitle(text("Do Not Disturb", 15.0f)).setSubtitle(dnd_until_).setTrailing(dnd_);
+    quiet->setTitle(text("Do Not Disturb", textSize(TextRole::Subtitle))).setSubtitle(dnd_until_).setTrailing(dnd_);
     senders_ = listOf("No app has sent any yet.");
     return {{"Quiet", {{"dnd", quiet}, {"", choice("How Long", dnd_for_)}}},
             {"Who May Notify You", {{"senders", senders_}}}};
@@ -319,7 +319,7 @@ void Moved::askDefaults(uint32_t page) {
         const auto p = as<DefaultAppPage>(m);
         if (!p.valid_ || page > 50) return;
         const std::string category = str(p.category_);
-        addTo(defaults_, tile(category, "", text(str(p.handler_), 14.0f)), page == 0);
+        addTo(defaults_, tile(category, "", text(str(p.handler_), textSize(TextRole::Subtitle))), page == 0);
         askChoices(category, 0, {}, defaults_->childCount() - 1);
         if (p.has_more_) askDefaults(page + 1);
         XApplication::requestFrame();
@@ -426,7 +426,7 @@ void Moved::addDisk(const std::string& name, const std::string& what, double use
     bar->setAccessibilityLabel(trFormat("{}: {:.0f}% full", name, part * 100));
     const auto first = std::dynamic_pointer_cast<ListTileWidget>(disks_->childAt(0));
     const bool none = disks_->childCount() == 1 && first && !first->subtitle();
-    addTo(disks_, choice(name, column({text(what, 12.0f), bar, text(trFormat("{} free of {}", size(all - used), size(all)), 13.0f)})), none);
+    addTo(disks_, choice(name, column({text(what, textSize(TextRole::Body)), bar, text(trFormat("{} free of {}", size(all - used), size(all)), 13.0f)})), none);
     XApplication::requestFrame();
 }
 

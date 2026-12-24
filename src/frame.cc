@@ -38,10 +38,10 @@ W Frame::build() {
     field_ = std::make_shared<TextInputWidget>();
     field_->setPlaceholder(fbx::xkit::tr("Find a setting"));
     field_->setAccessibilityLabel(fbx::xkit::tr("Find a setting"));
-    field_->setFontSize(14.0f);
+    field_->setFontSize(textSize(TextRole::Subtitle));
     field_->setFixedSize((kSide - 24) * textScale(), 36 * textScale());
     field_->setPadding(8);
-    field_->setBorderRadius(8);
+    field_->setBorderRadius(radius::control);
     field_->setBackgroundColor(ThemeManager::getInstance().getCurrentTheme().surface);
     field_->setOnChanged([this](const std::string&) { list(); });
     field_->setOnSubmit([this](const std::string&) {
@@ -60,10 +60,10 @@ W Frame::build() {
         field_->setText(fbx::xkit::tr(""));
         go(to.second, to.first);
     });
-    none_ = text("Nothing is called that.", 13.0f);
+    none_ = text("Nothing is called that.", textSize(TextRole::Body));
     none_->setPadding(12);
 
-    auto heading = text("Settings", 22.0f);
+    auto heading = text("Settings", textSize(TextRole::LargeTitle));
     heading->setPadding(4);
     top_ = column({heading, field_}, 8);
     top_->setPadding(12);
@@ -75,7 +75,7 @@ W Frame::build() {
     back_ = std::make_shared<ButtonWidget>(ICON_ARROW_LEFT, [this] { back(); });
     back_->setPadding(8);
     back_->setAccessibilityLabel(fbx::xkit::tr("Back"));
-    title_ = text("", 24.0f);
+    title_ = text("", textSize(TextRole::LargeTitle));
     auto head = line({back_, title_}, 12);
     head->setPadding(14);
     content_ = std::make_shared<FlexColumn>();
@@ -202,7 +202,7 @@ void Frame::fill() {
         if (!rows->childCount()) continue;
         if (content_->childCount()) content_->addChild(space(1, 18));
         if (!s.title.empty()) {
-            auto h = text(s.title, 14.0f);
+            auto h = text(s.title, textSize(TextRole::Subtitle));
             h->setPadding(4);
             content_->addChild(h);
             content_->addChild(space(1, 4));

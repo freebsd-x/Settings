@@ -37,18 +37,17 @@ std::string trFormat(std::string_view english, const A&... a) {
 // A text field on a card: a box of its own, darker (lighter) than the card it's on,
 // or it can't be seen there.
 inline void boxed(TextInputWidget& f) {
-    const bool dark = ThemeManager::getInstance().isDarkMode();
     f.setPadding(8);
-    f.setBorderRadius(6);
-    f.setBackgroundColor(dark ? Color{0.10f, 0.10f, 0.10f, 1.0f} : Color{0.94f, 0.94f, 0.95f, 1.0f});
+    f.setBorderRadius(radius::control);
+    f.setBackgroundColor(ThemeRole::Background);   // (the window's: darker than a card, in either theme)
 }
 inline std::shared_ptr<Spacer> space(float w, float h) { return std::make_shared<Spacer>(w, h); }
 
 // A title, what it does, and its switch or button at the right.
 inline std::shared_ptr<ListTileWidget> tile(const std::string& title, const std::string& what, W at_right = nullptr) {
     auto t = std::make_shared<ListTileWidget>();
-    t->setTitle(text(title, 15.0f));
-    if (!what.empty()) t->setSubtitle(text(what, 12.0f));
+    t->setTitle(text(title, textSize(TextRole::Subtitle)));
+    if (!what.empty()) t->setSubtitle(text(what, textSize(TextRole::Body)));
     if (at_right) {
                 if (at_right->accessibilityLabel().empty()) at_right->setAccessibilityLabel(fbx::xkit::tr(title));
         t->setTrailing(std::move(at_right));
@@ -58,7 +57,7 @@ inline std::shared_ptr<ListTileWidget> tile(const std::string& title, const std:
 // A title, and what's wider than a switch under it.
 inline std::shared_ptr<ListTileWidget> choice(const std::string& title, W under) {
     auto t = std::make_shared<ListTileWidget>();
-    t->setTitle(text(title, 15.0f)).setSubtitle(std::move(under));
+    t->setTitle(text(title, textSize(TextRole::Subtitle))).setSubtitle(std::move(under));
     return t;
 }
 inline std::shared_ptr<FlexColumn> column(Widgets w, float gap = 6) {

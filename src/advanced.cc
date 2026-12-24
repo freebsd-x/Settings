@@ -181,13 +181,13 @@ Page Advanced::page() {
         put(c.secondary_, dns2_->text());
         call("DnsConfig", DnsConfigOpcode::SetConfig, c);
     }, "Save the name servers");
-    adblock_says_ = text("", 12);
+    adblock_says_ = text("", textSize(TextRole::Body));
     adblock_ = std::make_shared<SwitchWidget>(false, [](bool on) { call("AdBlock", AdBlockOpcode::SetEnabled, AdBlockEnableRequest{on ? 1u : 0u, {}}); });
     adblock_->setAccessibilityLabel(fbx::xkit::tr("Block advertising"));
-    ntp_says_ = text("", 12);
+    ntp_says_ = text("", textSize(TextRole::Body));
     ntp_ = std::make_shared<SwitchWidget>(false, [](bool on) { call("NTP", NtpOpcode::SetEnabled, NtpRequest{on ? 1u : 0u, {}}); });
     ntp_->setAccessibilityLabel(fbx::xkit::tr("Set the clock from the internet"));
-    ssh_says_ = text("", 12);
+    ssh_says_ = text("", textSize(TextRole::Body));
     ssh_ = std::make_shared<SwitchWidget>(false, [this](bool on) {
         const auto go = [](bool v) { call("RemoteLogin", RemoteLoginOpcode::SetEnabled, RemoteLoginRequest{v ? 1u : 0u, {}}); };
         if (!on) return go(false);
@@ -195,7 +195,7 @@ Page Advanced::page() {
         Dialog::confirm("Turn on remote login?", "Anyone who can reach this computer and knows a password or has a key can then log in, with ssh.", "Turn On", [go] { go(true); });
     });
     ssh_->setAccessibilityLabel(fbx::xkit::tr("Remote login"));
-    firewall_says_ = text("", 12);
+    firewall_says_ = text("", textSize(TextRole::Body));
     firewall_ = std::make_shared<SwitchWidget>(false, [](bool on) { call("Firewall", FirewallOpcode::SetEnabled, FirewallEnableRequest{on ? 1u : 0u, {}}); });
     firewall_->setAccessibilityLabel(fbx::xkit::tr("Firewall"));
     auto block = button("Block", asks("Block everything coming in?", "Nothing on the network can then connect to this computer, remote login included. Turning the firewall off or on again undoes it.",
@@ -349,21 +349,21 @@ Page Advanced::page() {
         });
     });
 
-    x11_says_ = text("", 12);
+    x11_says_ = text("", textSize(TextRole::Body));
     x11_ = std::make_shared<SwitchWidget>(false, [](bool on) { call("XWayland", on ? XWaylandOpcode::Enable : XWaylandOpcode::Disable); });
     x11_->setAccessibilityLabel(fbx::xkit::tr("Older programs (X11)"));
     const auto says = [](const char* title, std::shared_ptr<TextWidget> what, W right) {
         auto t = std::make_shared<ListTileWidget>();
-        t->setTitle(text(title, 15.0f)).setSubtitle(std::move(what)).setTrailing(std::move(right));
+        t->setTitle(text(title, textSize(TextRole::Subtitle))).setSubtitle(std::move(what)).setTrailing(std::move(right));
         return t;
     };
     return {"advanced", ICON_SLIDERS, "Advanced", {
         {"", {{"", tile("For people who know what these do", "A wrong setting here can cut off the network, or stop something you need.")}}},
         {"Network", {{"firewall", says("Firewall", firewall_says_, firewall_)},
                      {"", tile("Block everything coming in", "In an emergency, or on a network you don't trust", block)},
-                     {"dns", choice("Name servers (DNS)", column({text("They find the address for a name such as freebsd.org", 12), line({dns_, dns2_, dns_save})}))},
+                     {"dns", choice("Name servers (DNS)", column({text("They find the address for a name such as freebsd.org", textSize(TextRole::Body)), line({dns_, dns2_, dns_save})}))},
                      {"adblock", says("Block advertising", adblock_says_, line({button("Update List", [] { call("AdBlock", AdBlockOpcode::UpdateList); }), adblock_}))},
-                     {"proxy", choice("Proxy", column({text("For apps started after this. Not every app uses it.", 12), proxy_, line({proxy_host_, proxy_port_}), line({proxy_not_, proxy_save})}))},
+                     {"proxy", choice("Proxy", column({text("For apps started after this. Not every app uses it.", textSize(TextRole::Body)), proxy_, line({proxy_host_, proxy_port_}), line({proxy_not_, proxy_save})}))},
                      {"ntp", says("Set the clock from the internet", ntp_says_, ntp_)},
                      {"ssh", says("Remote login", ssh_says_, ssh_)},
                      {"wake", choice("Wake another computer", column({lists_["wake"].rows, line({wol_name, wol_mac, wol_add})}))}}},
@@ -434,7 +434,7 @@ std::vector<Section> Advanced::network() {
 Section Advanced::display() {
     colours_ = std::make_shared<SegmentedControlWidget>(std::vector<std::string>{fbx::xkit::tr("Normal (sRGB)"), fbx::xkit::tr("Display P3"), fbx::xkit::tr("Adobe RGB")}, 0,
                                                         [](int i) { if (i >= 0) call("ColorProfile", ColorProfileOpcode::SetProfile, ColorProfileRequest{static_cast<uint32_t>(i), {}}); }, 130.0f);
-    return {"Colours", {{"colourprofile", choice("What this screen can show", column({text("Choose another than Normal only if the screen's maker says so", 12), colours_}))}}};
+    return {"Colours", {{"colourprofile", choice("What this screen can show", column({text("Choose another than Normal only if the screen's maker says so", textSize(TextRole::Body)), colours_}))}}};
 }
 
 void Advanced::sendRotation() {
@@ -445,7 +445,7 @@ void Advanced::sendRotation() {
 }
 
 Section Advanced::rotation() {
-    rotate_says_ = text("", 12);
+    rotate_says_ = text("", textSize(TextRole::Body));
     rotate_ = std::make_shared<SwitchWidget>(false, [this](bool on) {
         if (on && rotate_folder_.empty()) { rotate_->setValue(false); Dialog::alert("Choose a folder first", "The wallpaper changes to the next picture in it."); return; }
         sendRotation();
@@ -463,7 +463,7 @@ Section Advanced::rotation() {
         call("FileChooser", FileChooserOpcode::OpenFile, r);
     });
     auto t = std::make_shared<ListTileWidget>();
-    t->setTitle(text("Another wallpaper now and then", 15.0f)).setSubtitle(rotate_says_).setTrailing(rotate_);
+    t->setTitle(text("Another wallpaper now and then", textSize(TextRole::Subtitle))).setSubtitle(rotate_says_).setTrailing(rotate_);
     return {"Changing by Itself", {{"rotate", t}, {"", line({rotate_every_, pick})}}};
 }
 
@@ -487,7 +487,7 @@ std::vector<Section> Advanced::sound() {
         bands_[i] = std::make_shared<SliderWidget>(0.0f, -12.0f, 12.0f, [this](float) { sendEq(); });
         bands_[i]->setAccessibilityLabel(kBands[i]);
         bands_[i]->setFixedSize(260, 24);
-        auto name = text(kBands[i], 13);
+        auto name = text(kBands[i], textSize(TextRole::Body));
         name->setFixedSize(100, 0);
         all->addChild(line({name, bands_[i]}));
     }
@@ -531,7 +531,7 @@ std::vector<Section> Advanced::notifications() {
     until_ = std::make_shared<DropdownWidget>(hours(), 7, [send](int) { send(); });
     from_->setAccessibilityLabel(fbx::xkit::tr("Quiet from"));
     until_->setAccessibilityLabel(fbx::xkit::tr("Quiet until"));
-    focus_says_ = text("No notifications for a while, to get something done", 12);
+    focus_says_ = text("No notifications for a while, to get something done", textSize(TextRole::Body));
     auto length = std::make_shared<DropdownWidget>(std::vector<std::string>{fbx::xkit::tr("25 minutes"), fbx::xkit::tr("50 minutes"), fbx::xkit::tr("90 minutes"), fbx::xkit::tr("Until I end it")}, 0, nullptr);
     length->setAccessibilityLabel(fbx::xkit::tr("How long"));
     focus_ = button("Start", [this, length] {
@@ -542,7 +542,7 @@ std::vector<Section> Advanced::notifications() {
         call("FocusMode", FocusModeOpcode::Start, r);
     }, "Start or end a time to focus");
     auto focus = std::make_shared<ListTileWidget>();
-    focus->setTitle(text("Focus", 15.0f)).setSubtitle(focus_says_).setTrailing(line({length, focus_}));
+    focus->setTitle(text("Focus", textSize(TextRole::Subtitle))).setSubtitle(focus_says_).setTrailing(line({length, focus_}));
     list("interrupt", "No app has sent any yet.", nullptr, true);      // (asked for in start())
     list("sounds", "No app has sent any yet.", [this] {
         pages<NotifSoundPage>("sounds", "NotifSound", NotifSoundOpcode::ListSounds, [](const NotifSoundPage& p, List& l) {
@@ -566,9 +566,9 @@ std::vector<Section> Advanced::notifications() {
 }
 
 Section Advanced::battery() {
-    health_says_ = text("", 12);
+    health_says_ = text("", textSize(TextRole::Body));
     auto t = std::make_shared<ListTileWidget>();
-    t->setTitle(text("Battery health", 15.0f)).setSubtitle(health_says_);
+    t->setTitle(text("Battery health", textSize(TextRole::Subtitle))).setSubtitle(health_says_);
     return {"What Uses It", {{"batteryhealth", t}, {"energy", listed("energy", "Energy by app", "Over the last half minute", "Nothing uses much.", [this] {
         entries<EnergyPage>("energy", "Energy", EnergyOpcode::ListUsage, [](const EnergyEntry& e, List& l) {
             constexpr const char* kHow[] = {"Little", "Some", "Much", "Very much"};
@@ -642,11 +642,11 @@ std::vector<Section> Advanced::apps() {
             if (p.valid_) add(l, tile(str(p.app_name_), p.used_minutes_today_ ? minutes(p.used_minutes_today_) : "Less than a minute"));
         });
     });
-    update_says_ = text("", 12);
+    update_says_ = text("", textSize(TextRole::Body));
     install_ = button("Install", asks("Install the new version?", "The desktop goes on as it is. The new version starts when the desktop is restarted.", "Install", [] { call("PkgUpdates", PkgOpcode::InstallDesktop); }));
     install_->setVisibility(false);
     auto desktop = std::make_shared<ListTileWidget>();
-    desktop->setTitle(text("FreeBSD-X", 15.0f)).setSubtitle(update_says_).setTrailing(line({install_, button("Check Now", [] { call("PkgUpdates", PkgOpcode::CheckNow); })}));
+    desktop->setTitle(text("FreeBSD-X", textSize(TextRole::Subtitle))).setSubtitle(update_says_).setTrailing(line({install_, button("Check Now", [] { call("PkgUpdates", PkgOpcode::CheckNow); })}));
     auto packages = listed("packages", "Newer versions of other software", "They're installed with pkg upgrade, in the Terminal", "Everything is the newest there is.", [this] {
         entries<PkgUpdatePage>("packages", "PkgUpdates", PkgOpcode::ListUpdates, [](const PkgUpdateEntry& e, List& l) { add(l, tile(str(e.name_), str(e.old_ver_) + "  " ICON_ARROW_RIGHT "  " + str(e.new_ver_))); }, 100);
     });
@@ -657,7 +657,7 @@ std::vector<Section> Advanced::apps() {
 
 std::vector<Section> Advanced::privacy() {
     location_ = std::make_shared<SwitchWidget>(true, [](bool on) { call("LocationServices", LocationOpcode::SetEnabled, LocationEnableRequest{on ? 1u : 0u, {}}); });
-    keychain_says_ = text("Locked. Your password for it shows what's in it, never the passwords themselves.", 12);
+    keychain_says_ = text("Locked. Your password for it shows what's in it, never the passwords themselves.", textSize(TextRole::Body));
     auto password = field("Password for it", 180);
     password->setPasswordMode(true);
     auto open = button("Unlock", [this, password] {
@@ -696,7 +696,7 @@ std::vector<Section> Advanced::privacy() {
     auto codes = listed("codes", "One-time codes", "The six numbers some sites ask for besides a password", "None are set up.", [this] {
         pages<TotpAccountPage>("codes", "Totp", TotpOpcode::ListAccounts, [](const TotpAccountPage& p, List& l) {
             if (!p.valid_) return;
-            auto code = text("", 18);
+            auto code = text("", textSize(TextRole::Title));
             TotpCodeRequest r{};
             put(r.id_, str(p.id_));
             add(l, tile(str(p.issuer_), str(p.account_), line({code, button("Show Code", [r, code] {
@@ -758,7 +758,7 @@ std::vector<Section> Advanced::seeing() {
 }
 
 std::vector<Section> Advanced::remote() {
-    remote_says_ = text("", 12);
+    remote_says_ = text("", textSize(TextRole::Body));
     remote_ = std::make_shared<SwitchWidget>(false, [this](bool on) {
         if (!on) { call("RemoteDesktop", RemoteDesktopOpcode::Disable); return; }
         if (!remote_password_) { remote_->setValue(false); Dialog::alert("Set a password first", "Without one, anyone on the network could see and use this computer."); return; }
@@ -776,8 +776,8 @@ std::vector<Section> Advanced::remote() {
         ::explicit_bzero(&r, sizeof(r));
     }, "Set the password for remote desktop");
     auto t = std::make_shared<ListTileWidget>();
-    t->setTitle(text("Use this computer from another (VNC)", 15.0f)).setSubtitle(remote_says_).setTrailing(remote_);
-    return {{"", {{"remotedesktop", t}, {"remotepassword", choice("Password", column({text("Only its first 8 letters count: that's how VNC is", 12), line({password, set})}))}}}};
+    t->setTitle(text("Use this computer from another (VNC)", textSize(TextRole::Subtitle))).setSubtitle(remote_says_).setTrailing(remote_);
+    return {{"", {{"remotedesktop", t}, {"remotepassword", choice("Password", column({text("Only its first 8 letters count: that's how VNC is", textSize(TextRole::Body)), line({password, set})}))}}}};
 }
 
 Section Advanced::keyLight() {
@@ -791,14 +791,14 @@ Section Advanced::keyLight() {
 
 Section Advanced::clearing() {
     const auto send = [this] { call("OptStorage", OptStorageOpcode::SetState, OptStorageRequest{clear_->value() ? 1u : 0u, static_cast<uint32_t>(std::lround(clear_under_->value())), {}}); };
-    clear_says_ = text("", 12);
+    clear_says_ = text("", textSize(TextRole::Body));
     clear_ = std::make_shared<SwitchWidget>(false, [send](bool) { send(); });
     clear_->setAccessibilityLabel(fbx::xkit::tr("Clear up by itself"));
     clear_under_ = std::make_shared<StepperWidget>(15.0f, 5.0f, 50.0f, 5.0f, [send](float) { send(); });
     clear_under_->setWidth(150.0f);
     clear_under_->setAccessibilityLabel(fbx::xkit::tr("When less than this many percent are free"));
     auto t = std::make_shared<ListTileWidget>();
-    t->setTitle(text("Clear up by itself", 15.0f)).setSubtitle(clear_says_).setTrailing(clear_);
+    t->setTitle(text("Clear up by itself", textSize(TextRole::Subtitle))).setSubtitle(clear_says_).setTrailing(clear_);
     return {"Making Room", {{"clearing", t}, {"", tile("When less than this is free", "In percent of the disk", clear_under_)}}};
 }
 

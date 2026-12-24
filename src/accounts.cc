@@ -209,13 +209,13 @@ W Accounts::pictureOf(const std::string& path, const std::string& name, float si
 Page Accounts::page() {
     keepFolders();                            // (before the sandbox)
     me_row_ = line({}, 16);
-    me_name_ = text("", 20.0f);
-    me_kind_ = text("", 13.0f);
-    picture_says_ = text("", 12.0f);
-    name_says_ = text("", 12.0f);
-    password_says_ = text("", 12.0f);
-    people_says_ = text("", 12.0f);
-    add_says_ = text("", 12.0f);
+    me_name_ = text("", textSize(TextRole::Title));
+    me_kind_ = text("", textSize(TextRole::Body));
+    picture_says_ = text("", textSize(TextRole::Body));
+    name_says_ = text("", textSize(TextRole::Body));
+    password_says_ = text("", textSize(TextRole::Body));
+    people_says_ = text("", textSize(TextRole::Body));
+    add_says_ = text("", textSize(TextRole::Body));
     for (const auto& t : {picture_says_, name_says_, password_says_, people_says_, add_says_}) t->setVisibility(false);
 
     // ── Your picture: a drawing of ours, or one of yours ──
@@ -233,11 +233,11 @@ Page Accounts::page() {
         auto img = std::make_shared<ImageWidget>(std::move(img_d->pixels_), img_d->width_, img_d->height_);
         img->setFitMode(ImageFitMode::Cover);
         img->setFixedSize(48, 48);
-        img->setBorderRadius(24);
+        img->setBorderRadius(radius::pill(48));
         auto tap = std::make_shared<ButtonWidget>(img, [this, path] { choose(path); });
         tap->setPadding(2);
-        tap->setBorderRadius(26);
-        tap->setBackgroundColor(Color{0, 0, 0, 0});
+        tap->setBorderRadius(radius::pill(52));   // (the picture and its 2 of padding)
+        tap->setBackgroundColor(kTransparent);
         tap->setAccessibilityLabel(fbx::xkit::trf("Use the {0} picture", {fbx::xkit::tr(d)}));
         drawings.push_back(tap);
     }
@@ -286,14 +286,14 @@ Page Accounts::page() {
     new_admin_ = std::make_shared<SwitchWidget>(false);
     new_admin_->setAccessibilityLabel(fbx::xkit::tr("Administrator"));
     add_ = button("Add Person", [this] { addPerson(); }, 120);
-    add_form_ = column({text("Add a person", 15.0f), new_login_, new_name_, new_password_, new_again_,
-                        line({new_admin_, text("Administrator: can add and remove people, and change the system", 12.0f)}),
+    add_form_ = column({text("Add a person", textSize(TextRole::Subtitle)), new_login_, new_name_, new_password_, new_again_,
+                        line({new_admin_, text("Administrator: can add and remove people, and change the system", textSize(TextRole::Body))}),
                         line({add_, add_says_})}, 8);
     add_form_->setVisibility(false);
 
     return {"accounts", ICON_PERSON, "Accounts", {
         {"Your Account", {
-            {"picture", column({me_row_, text("Your picture is shown when you sign in and on the lock screen.", 12.0f),
+            {"picture", column({me_row_, text("Your picture is shown when you sign in and on the lock screen.", textSize(TextRole::Body)),
                                 line({pictures, browse, none}, 10), picture_says_}, 10)},
             {"name", choice("Your name", line({name_, save_name, name_says_}))},
         }},
@@ -348,8 +348,8 @@ void Accounts::loadPeople(uint32_t page) {
             const std::string login = str(p.login_), name = str(p.full_name_).empty() ? login : str(p.full_name_);
             const std::string pic = p.me_ ? myPicture() : (p.has_picture_ ? facesKept() + "/" + login : "");
             Widgets row{pictureOf(pic, name, 40),
-                        column({text(p.me_ ? fbx::xkit::trf("{0} (you)", {name}) : name, 15.0f),
-                                text(std::string(p.admin_ ? "Administrator" : "Standard user") + " · " + login, 12.0f)}, 2),
+                        column({text(p.me_ ? fbx::xkit::trf("{0} (you)", {name}) : name, textSize(TextRole::Subtitle)),
+                                text(std::string(p.admin_ ? "Administrator" : "Standard user") + " · " + login, textSize(TextRole::Body))}, 2),
                         std::make_shared<Spacer>(0, 1)};
             row.back()->setFlexGrow(1);
             if (me_.admin_ && !p.me_) {
