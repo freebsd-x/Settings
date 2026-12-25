@@ -448,7 +448,7 @@ void Moved::askVolumes(uint32_t page) {
         for (uint32_t i = 0; i < std::min(p.count_, 3u); ++i) {
             const VolumeEntry& v = p.entries_[i];
             const std::string kind = str(v.fstype_), at = str(v.mount_);
-            if (kind != "ufs" && kind != "msdosfs" && kind != "ext2fs" && kind != "fusefs") continue;
+            if (kind != "ufs" && kind != "msdosfs" && kind != "ext2fs" && kind != "xtfs" && kind != "fusefs") continue;
             if (at == "/boot/efi") continue;                // (the computer's own, to start from)
             addDisk(at == "/" ? "This computer" : at.substr(at.rfind('/') + 1), at, static_cast<double>(v.used_kb_) * 1024, static_cast<double>(v.total_kb_) * 1024);
         }
