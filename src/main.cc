@@ -202,6 +202,29 @@ int main(int argc, char** argv) {
         ->setTitle(std::make_shared<TextWidget>(fbx::xkit::tr("Accent Colour"), textSize(TextRole::Subtitle)))
         .setSubtitle(accent_seg);
 
+    // The desktop's font for Korean text: X Hangul, our own, to try (shared/desktop_font.h).
+    // Each app reads it when it opens, so it says when the change shows.
+    auto font_sw_ref = std::make_shared<std::weak_ptr<SwitchWidget>>();
+    auto font_sw = std::make_shared<SwitchWidget>(false, [font_sw_ref](bool v) {
+        if (!g_xbus) return;
+        DesktopFontState want{};
+        want.font_ = v ? 1u : 0u;
+        g_xbus->Call("com.freebsdx.FontManager", static_cast<uint32_t>(FontManagerOpcode::SetDesktopFont),
+                     {reinterpret_cast<const uint8_t*>(&want), sizeof(want)}, [font_sw_ref](const XBusMessage& resp) {
+                         DesktopFontState st{};
+                         std::memcpy(&st, resp.payload_, sizeof(st));
+                         if (auto sw = font_sw_ref->lock()) sw->setValue(st.font_ == 1u);   // (what was saved)
+                     });
+    });
+    *font_sw_ref = font_sw;
+    auto tile_font = std::make_shared<ListTileWidget>();
+    tile_font
+        ->setTitle(std::make_shared<TextWidget>(fbx::xkit::tr("X Hangul for Korean Text"), textSize(TextRole::Subtitle)))
+        .setSubtitle(std::make_shared<TextWidget>(
+            fbx::xkit::tr("Our own Korean font, still being made. Apps you open from now on use it; sign out and back in to see it everywhere."),
+            textSize(TextRole::Body)))
+        .setTrailing(font_sw);
+
 
     // ── Accessibility ──────────────────────────────────────────────────────
     // One setting each, shared with the shell's panels; the compositor applies
@@ -1221,7 +1244,7 @@ int main(int argc, char** argv) {
         {"network", ICON_NETWORK, "Network", and_then({{"Wi-Fi", {{"wifi", tile_wifi}, {"", tile_networks}}}, {"VPN", {{"vpn", tile_vpn}, {"", tile_vpn_import}}}}, advanced.network())},
         {"bluetooth", ICON_HEADPHONES, "Bluetooth", {{"", {{"", tile_bt}, {"", tile_bt_scan}}}}},
         {"display", ICON_MONITOR, "Display", {{"", {{"brightness", tile_brightness}, {"nightshift", tile_nightshift}, {"scale", tile_scale}, {"vrr", tile_vrr}, {"hdr", tile_hdr}}}, advanced.display()}},
-        {"appearance", ICON_HALF, "Appearance", {{"Colours", {{"darkmode", tile_dark}, {"accent", tile_accent}}},
+        {"appearance", ICON_HALF, "Appearance", {{"Colours", {{"darkmode", tile_dark}, {"accent", tile_accent}}}, {"Font", {{"font", tile_font}}},
                                             {"Wallpaper", {{"wallpaper", tile_wallpaper}, {"", wallpaper_fit}, {"", wallpaper_btn_row}}}, advanced.rotation(), multitasking.taskbar()}},
         multitasking.page(),
         {"sound", ICON_VOLUME, "Sound", and_then({{"", {{"volume", tile_volume}, {"", tile_mute}, {"output", tile_output}, {"microphone", tile_input}, {"", tile_streams}}}}, advanced.sound())},
@@ -1359,7 +1382,7 @@ int main(int argc, char** argv) {
     page->addChild(root);
 
     return XApplication::Run(page, "/tmp/freebsdx.sock", true, false,
-        [dark_sw, accent_seg, battery_label, sleep_stepper, lid_group, nightshift_sw,
+        [dark_sw, accent_seg, font_sw, battery_label, sleep_stepper, lid_group, nightshift_sw,
          brightness_slider, bt_sw, bt_device_col,
          wifi_status_label, wifi_sw, rebuild_network_list,
          vpn_status_label, vpn_sw, vpn_import_input,
@@ -1805,6 +1828,14 @@ int main(int argc, char** argv) {
                                    ? static_cast<int>(ts.accent_idx_) : 0;
                     dark_sw->setValue(g_dark_mode);
                     accent_seg->setSelected(g_accent_idx);
+                });
+
+            // And the desktop's font.
+            g_xbus->Call("com.freebsdx.FontManager", static_cast<uint32_t>(FontManagerOpcode::GetDesktopFont), {},
+                [font_sw](const XBusMessage& resp) {
+                    DesktopFontState st{};
+                    std::memcpy(&st, resp.payload_, sizeof(st));
+                    font_sw->setValue(st.font_ == 1u);
                 });
 
             // Fetch power state to populate battery tile and restore settings.
