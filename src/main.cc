@@ -202,28 +202,39 @@ int main(int argc, char** argv) {
         ->setTitle(std::make_shared<TextWidget>(fbx::xkit::tr("Accent Colour"), textSize(TextRole::Subtitle)))
         .setSubtitle(accent_seg);
 
-    // The desktop's font for Korean text: X Hangul, our own, to try (shared/desktop_font.h).
-    // Each app reads it when it opens, so it says when the change shows.
-    auto font_sw_ref = std::make_shared<std::weak_ptr<SwitchWidget>>();
-    auto font_sw = std::make_shared<SwitchWidget>(false, [font_sw_ref](bool v) {
-        if (!g_xbus) return;
-        DesktopFontState want{};
-        want.font_ = v ? 1u : 0u;
-        g_xbus->Call("com.freebsdx.FontManager", static_cast<uint32_t>(FontManagerOpcode::SetDesktopFont),
-                     {reinterpret_cast<const uint8_t*>(&want), sizeof(want)}, [font_sw_ref](const XBusMessage& resp) {
-                         DesktopFontState st{};
-                         std::memcpy(&st, resp.payload_, sizeof(st));
-                         if (auto sw = font_sw_ref->lock()) sw->setValue(st.font_ == 1u);   // (what was saved)
-                     });
-    });
-    *font_sw_ref = font_sw;
+    // The desktop's font: the standard, X Hangul (our own) for Korean text, or for Korean and
+    // English (shared/desktop_font.h). Each app reads it when it opens, so it says when the
+    // change shows.
+    auto font_seg_ref = std::make_shared<std::weak_ptr<SegmentedControlWidget>>();
+    auto font_seg = std::make_shared<SegmentedControlWidget>(
+        std::vector<std::string>{fbx::xkit::tr("Standard"), fbx::xkit::tr("Korean"), fbx::xkit::tr("Korean and English")}, 0,
+        [font_seg_ref](int idx) {
+            if (!g_xbus || idx < 0 || idx > 2) return;
+            DesktopFontState want{};
+            want.font_ = static_cast<uint32_t>(idx);
+            g_xbus->Call("com.freebsdx.FontManager", static_cast<uint32_t>(FontManagerOpcode::SetDesktopFont),
+                         {reinterpret_cast<const uint8_t*>(&want), sizeof(want)}, [font_seg_ref](const XBusMessage& resp) {
+                             DesktopFontState st{};
+                             std::memcpy(&st, resp.payload_, sizeof(st));
+                             if (auto seg = font_seg_ref->lock())   // (what was saved)
+                                 seg->setSelected(static_cast<int>(std::min(st.font_, 2u)));
+                         });
+        },
+        150.0f);   // ("Korean and English", in either language)
+    *font_seg_ref = font_seg;
+    // (The choices under the words, as the accent's: three of them are wider than the row's end.)
+    auto font_col = std::make_shared<FlexColumn>(std::vector<std::shared_ptr<Widget>>{});
+    auto font_words = std::make_shared<TextWidget>(
+            fbx::xkit::tr("Our own font, still being made, for Korean text or for Korean and English. Apps you open from now on use it; sign out and back in to see it everywhere."),
+            textSize(TextRole::Body));
+    font_words->setWrap(true);   // (a long sentence, in a column: it has the card's width)
+    font_col->addChild(font_words);
+    font_col->addChild(std::make_shared<Spacer>(1.0f, fbx::xkit::space::s));
+    font_col->addChild(font_seg);
     auto tile_font = std::make_shared<ListTileWidget>();
     tile_font
-        ->setTitle(std::make_shared<TextWidget>(fbx::xkit::tr("X Hangul for Korean Text"), textSize(TextRole::Subtitle)))
-        .setSubtitle(std::make_shared<TextWidget>(
-            fbx::xkit::tr("Our own Korean font, still being made. Apps you open from now on use it; sign out and back in to see it everywhere."),
-            textSize(TextRole::Body)))
-        .setTrailing(font_sw);
+        ->setTitle(std::make_shared<TextWidget>(fbx::xkit::tr("X Hangul"), textSize(TextRole::Subtitle)))
+        .setSubtitle(font_col);
 
 
     // ── Accessibility ──────────────────────────────────────────────────────
@@ -1382,7 +1393,7 @@ int main(int argc, char** argv) {
     page->addChild(root);
 
     return XApplication::Run(page, "/tmp/freebsdx.sock", true, false,
-        [dark_sw, accent_seg, font_sw, battery_label, sleep_stepper, lid_group, nightshift_sw,
+        [dark_sw, accent_seg, font_seg, battery_label, sleep_stepper, lid_group, nightshift_sw,
          brightness_slider, bt_sw, bt_device_col,
          wifi_status_label, wifi_sw, rebuild_network_list,
          vpn_status_label, vpn_sw, vpn_import_input,
@@ -1832,10 +1843,10 @@ int main(int argc, char** argv) {
 
             // And the desktop's font.
             g_xbus->Call("com.freebsdx.FontManager", static_cast<uint32_t>(FontManagerOpcode::GetDesktopFont), {},
-                [font_sw](const XBusMessage& resp) {
+                [font_seg](const XBusMessage& resp) {
                     DesktopFontState st{};
                     std::memcpy(&st, resp.payload_, sizeof(st));
-                    font_sw->setValue(st.font_ == 1u);
+                    font_seg->setSelected(static_cast<int>(std::min(st.font_, 2u)));
                 });
 
             // Fetch power state to populate battery tile and restore settings.
