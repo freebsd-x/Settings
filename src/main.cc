@@ -940,7 +940,15 @@ int main(int argc, char** argv) {
         power_ask->clearChildren();
         auto label = std::make_shared<TextWidget>(fbx::xkit::tr(question), textSize(TextRole::Body));
         auto go = std::make_shared<ButtonWidget>(fbx::xkit::tr(yes), [power_ask, service, op]() {
-            if (g_xbus) g_xbus->Call(service, op, {}, [](const XBusMessage&) {});
+            // The shell sees to it that nothing unsaved is lost (this app may be closed for
+            // it); without one it's done from here.
+            const DesktopLeave leave{op == static_cast<uint32_t>(SystemOpcode::Shutdown) && std::strcmp(service, "com.freebsdx.System") == 0 ? 1u : 0u, 0u};
+            if (g_xbus) g_xbus->Call("com.freebsdx.Session", static_cast<uint32_t>(DesktopSessionOpcode::Leave), {reinterpret_cast<const uint8_t*>(&leave), sizeof(leave)},
+                                     [service, op](const XBusMessage& m) {
+                DesktopLeave said{};
+                std::memcpy(&said, m.payload_, sizeof(said));
+                if (!said.taken_ && g_xbus) g_xbus->Call(service, op, {}, [](const XBusMessage&) {});
+            });
             power_ask->clearChildren();
         });
         auto no = std::make_shared<ButtonWidget>(fbx::xkit::tr("Cancel"), [power_ask]() { power_ask->clearChildren(); });
