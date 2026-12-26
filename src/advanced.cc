@@ -423,9 +423,9 @@ Section Advanced::rotation() {
         r.opcode_ = static_cast<uint32_t>(FileChooserOpcode::OpenFile);
         put(r.title_, "Choose a picture in the folder");
         put(r.filter_mime_, "image/*");
-        static uint32_t asked = 7000;
-        r.request_id_ = folder_asked_ = ++asked;
-        call("FileChooser", FileChooserOpcode::OpenFile, r);
+        // (The desktop numbers it, and says the number at once: the answer has that one.)
+        folder_asked_ = 0;
+        call("FileChooser", FileChooserOpcode::OpenFile, r, [this](const XBusMessage& m) { folder_asked_ = as<FileChooserResponse>(m).request_id_; });
     });
     auto t = std::make_shared<ListTileWidget>();
     t->setTitle(text("Another wallpaper now and then", textSize(TextRole::Subtitle))).setSubtitle(rotate_says_).setTrailing(rotate_);
@@ -850,8 +850,9 @@ void Advanced::heard(const XBusMessage& m) {
         clear_says_->setText(trFormat("Deletes what apps can get again. That would free {} now.", s.reclaimable_mb_ >= 1024 ? std::format("{:.1f} GB", s.reclaimable_mb_ / 1024.0) : std::format("{} MB", s.reclaimable_mb_)));
     } else if (from == "FileChooser") {
         const auto r = as<FileChooserResponse>(m);
-        if (!folder_asked_ || r.request_id_ != folder_asked_ || r.cancelled_) return;
+        if (!folder_asked_ || r.request_id_ != folder_asked_) return;
         folder_asked_ = 0;
+        if (r.cancelled_) return;
         const std::string path = str(r.path_);
         rotate_folder_ = path.substr(0, path.rfind('/'));
         rotate_->setValue(!rotate_folder_.empty());

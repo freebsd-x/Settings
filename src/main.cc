@@ -9,6 +9,7 @@
 #include "sound.h"
 #include "moved.h"
 #include "notices.h"
+#include "part.h"
 #include "installed.h"
 #include "shared/protocol.h"
 #include <sys/utsname.h>
@@ -29,8 +30,6 @@ using namespace fbx::shared;
 
 static XBusClient* g_xbus     = nullptr;
 XBusClient* settings::g_bus   = nullptr;
-static bool        g_dark_mode = false;
-static int         g_accent_idx = 0;
 
 // ─── helpers ────────────────────────────────────────────────────────────────
 
@@ -52,10 +51,10 @@ static void answer_asker(const std::string& reply, bool yes) {
                  {reinterpret_cast<const uint8_t*>(&req), sizeof(req)}, nullptr);
 }
 
+// (The two are sent together, so the other goes as it is now, not as it was at the start:
+// quick settings change it too.)
 static void theme_set(bool dark, int accent_idx) {
     if (!g_xbus) return;
-    g_dark_mode   = dark;
-    g_accent_idx  = accent_idx;
     ThemeSetRequest req{};
     req.dark_mode_   = dark ? 1u : 0u;
     req.accent_idx_  = static_cast<uint32_t>(accent_idx);
@@ -89,6 +88,7 @@ static void cfg_set(const char* key, const char* value) {
 static std::function<void(uint32_t plugged, uint32_t battery)> g_sleep_now, g_off_now;
 static std::function<void(bool desktop)> g_power_rows;
 static std::function<void(const PowerProfileState&)> g_profile_now;    // the processor's power profile, as it is
+static std::function<void(const WallpaperSetRequest&)> g_wallpaper_now;  // the wallpaper there is
 static std::function<void()> g_load_networks;                          // the last scan's networks, all of them
 
 static std::shared_ptr<Widget> radio_row(const std::shared_ptr<RadioGroupController>& group,
@@ -158,24 +158,16 @@ int main(int argc, char** argv) {
     std::string open;                                   // --open <what>: from a notification or the search
     for (int i = 1; i + 1 < argc; ++i) if (std::strcmp(argv[i], "--open") == 0) open = argv[i + 1];
     // ── Appearance ─────────────────────────────────────────────────────────
-    auto dark_sw = std::make_shared<SwitchWidget>(false, [](bool v) {
-        theme_set(v, g_accent_idx);
+    // (Parts: said again whenever the theme changes, here or elsewhere.)
+    auto tile_dark = std::make_shared<settings::Part>([] {
+        return settings::tile("Dark Mode", "Use dark colour scheme", std::make_shared<SwitchWidget>(ThemeManager::getInstance().isDarkMode(),
+            [](bool v) { theme_set(v, ThemeManager::getInstance().accentIndex()); }));
     });
-
-    auto accent_seg = std::make_shared<SegmentedControlWidget>(
-        std::vector<std::string>{fbx::xkit::tr("Blue"), fbx::xkit::tr("Purple"), fbx::xkit::tr("Orange")}, 0,
-        [](int idx) { if (idx >= 0 && idx < 3) theme_set(g_dark_mode, idx); });
-
-    auto tile_dark = std::make_shared<ListTileWidget>();
-    tile_dark
-        ->setTitle(std::make_shared<TextWidget>(fbx::xkit::tr("Dark Mode"), textSize(TextRole::Subtitle)))
-        .setSubtitle(std::make_shared<TextWidget>(fbx::xkit::tr("Use dark colour scheme"), textSize(TextRole::Body)))
-        .setTrailing(dark_sw);
-
-    auto tile_accent = std::make_shared<ListTileWidget>();
-    tile_accent
-        ->setTitle(std::make_shared<TextWidget>(fbx::xkit::tr("Accent Colour"), textSize(TextRole::Subtitle)))
-        .setSubtitle(accent_seg);
+    auto tile_accent = std::make_shared<settings::Part>([] {
+        return settings::choice("Accent Colour", std::make_shared<SegmentedControlWidget>(
+            std::vector<std::string>{fbx::xkit::tr("Blue"), fbx::xkit::tr("Purple"), fbx::xkit::tr("Orange")}, ThemeManager::getInstance().accentIndex(),
+            [](int idx) { if (idx >= 0 && idx < 3) theme_set(ThemeManager::getInstance().isDarkMode(), idx); }));
+    });
 
     // The desktop's font: the standard, X Hangul (our own) for Korean text, or for Korean and
     // English, and X Hangul's style (shared/desktop_font.h). Each app reads it when it opens, so
@@ -358,13 +350,16 @@ int main(int argc, char** argv) {
     wallpaper_path_input->setPlaceholder(fbx::xkit::tr("Type a path + Enter, or click Choose…"));
     wallpaper_path_input->setFixedSize(300.0f, 36.0f);
 
+    // The one there is, kept by what the desktop says: it changes by itself too
+    // (rotation), and what's typed in the field isn't one yet.
+    auto wallpaper_now = std::make_shared<std::string>();
     // Fit mode: 0=Cover, 1=Contain, 2=Stretch, 3=Center. Changing it re-applies
     // the current wallpaper live (no need to re-pick the image).
     auto wallpaper_fit = std::make_shared<DropdownWidget>(
         std::vector<std::string>{fbx::xkit::tr("Cover"), fbx::xkit::tr("Contain"), fbx::xkit::tr("Stretch"), fbx::xkit::tr("Center")}, 0,
-        [wallpaper_path_input](int idx) {
+        [wallpaper_now](int idx) {
             if (!g_xbus) return;
-            const std::string& path = wallpaper_path_input->text();
+            const std::string& path = *wallpaper_now;
             if (path.empty()) return;  // nothing set yet
             WallpaperSetRequest req{};
             std::strncpy(req.path_, path.c_str(), sizeof(req.path_) - 1);
@@ -374,6 +369,14 @@ int main(int argc, char** argv) {
                 {reinterpret_cast<const uint8_t*>(&req), sizeof(req)},
                 [](const XBusMessage&) {});
         });
+
+    g_wallpaper_now = [wallpaper_now, wallpaper_path_input, wallpaper_fit](const WallpaperSetRequest& r) {
+        const std::string path = settings::str(r.path_);
+        // (A path being typed stays.)
+        if (wallpaper_path_input->text() == *wallpaper_now) wallpaper_path_input->setText(path);
+        *wallpaper_now = path;
+        if (r.fit_mode_ < 4) wallpaper_fit->setSelected(static_cast<int>(r.fit_mode_));
+    };
 
     // Fallback path: typing an absolute path + Enter applies it with the current
     // fit mode, so the wallpaper is settable even without the file picker.
@@ -402,13 +405,11 @@ int main(int argc, char** argv) {
             req.opcode_ = static_cast<uint32_t>(FileChooserOpcode::OpenFile);
             std::strncpy(req.title_, "Choose Wallpaper", sizeof(req.title_) - 1);
             std::strncpy(req.filter_mime_, "image/*", sizeof(req.filter_mime_) - 1);
-            static uint32_t s_wp_req_id = 2000;
-            req.request_id_ = ++s_wp_req_id;
-            *wp_chooser_req = s_wp_req_id;
-            g_xbus->Call("com.freebsdx.FileChooser",
-                static_cast<uint32_t>(FileChooserOpcode::OpenFile),
-                {reinterpret_cast<const uint8_t*>(&req), sizeof(req)},
-                nullptr);
+            // (The desktop numbers it, and says the number at once: the answer has that one.)
+            *wp_chooser_req = 0;
+            settings::call("FileChooser", FileChooserOpcode::OpenFile, req, [wp_chooser_req](const XBusMessage& m) {
+                *wp_chooser_req = settings::as<FileChooserResponse>(m).request_id_;
+            });
         });
 
     auto wallpaper_clear_btn = std::make_shared<ButtonWidget>(fbx::xkit::tr("Clear"),
@@ -1191,7 +1192,7 @@ int main(int argc, char** argv) {
     ask_row->setPadding(14.0f);
     ask_row->setCrossAxisAlignment(CrossAxisAlignment::Center);
     ask_row->setBackgroundColor(ThemeRole::SurfaceRaised);
-    g_ask_open = [ask_text, ask_row, ask_slot, asked, asker, dark_sw, brightness_slider, bt_sw, wifi_sw](const std::string& asked_for) {
+    g_ask_open = [ask_text, ask_row, ask_slot, asked, asker, brightness_slider, bt_sw, wifi_sw](const std::string& asked_for) {
         // "ask:dark=1;reply=7": ;reply= says where the answer goes (answer_asker).
         std::string what = asked_for, reply;
         if (const auto r = what.rfind(";reply="); r != std::string::npos) {
@@ -1206,7 +1207,7 @@ int main(int argc, char** argv) {
         std::function<void()> act;
         if (key == "dark" && (on || value == "0" || value == "off")) {
             doing = on ? "turn on dark mode" : "turn off dark mode";
-            act = [on, dark_sw] { theme_set(on, g_accent_idx); dark_sw->setValue(on); };
+            act = [on] { theme_set(on, ThemeManager::getInstance().accentIndex()); };
         } else if (key == "brightness") {
             char* end = nullptr;
             const long level = std::strtol(value.c_str(), &end, 10);
@@ -1264,7 +1265,7 @@ int main(int argc, char** argv) {
     page->addChild(root);
 
     return XApplication::Run(page, "/tmp/freebsdx.sock", true, false,
-        [dark_sw, accent_seg, font_show, battery_label, sleep_stepper, lid_group, nightshift_sw,
+        [font_show, battery_label, sleep_stepper, lid_group, nightshift_sw,
          brightness_slider, bt_sw, bt_device_col,
          wifi_status_label, wifi_sw,
          vpn_status_label, vpn_sw, vpn_import_input,
@@ -1329,14 +1330,7 @@ int main(int argc, char** argv) {
             // ── Wallpaper: restore path + fit mode from server ────────────────
             g_xbus->Call("com.freebsdx.Wallpaper",
                 static_cast<uint32_t>(WallpaperOpcode::GetWallpaper), {},
-                [wallpaper_path_input, wallpaper_fit](const XBusMessage& resp) {
-                    WallpaperSetRequest r{};
-                    std::memcpy(&r, resp.payload_, sizeof(r));
-                    if (r.path_[0])
-                        wallpaper_path_input->setText(std::string(r.path_));
-                    if (r.fit_mode_ < 4)
-                        wallpaper_fit->setSelected(static_cast<int>(r.fit_mode_));
-                });
+                [](const XBusMessage& resp) { if (g_wallpaper_now) g_wallpaper_now(settings::as<WallpaperSetRequest>(resp)); });
 
             // Subscribe to broadcasts: VpnChanged, NetworkChanged,
             // ProfileChanged, RemoteDesktop StatusChanged — all handled in one callback.
@@ -1376,6 +1370,12 @@ int main(int argc, char** argv) {
                     return;
                 }
 
+                // (Sent on to everyone as it was set.)
+                if (svc == "com.freebsdx.Wallpaper" && op == static_cast<uint32_t>(WallpaperOpcode::SetWallpaper)) {
+                    if (g_wallpaper_now) g_wallpaper_now(settings::as<WallpaperSetRequest>(bcast));
+                    return;
+                }
+
                 if (svc == "com.freebsdx.NightLight" && op == static_cast<uint32_t>(NightLightOpcode::StateChanged)) {
                     NightLightState st{};
                     std::memcpy(&st, bcast.payload_, sizeof(st));
@@ -1411,7 +1411,9 @@ int main(int argc, char** argv) {
                         op == static_cast<uint32_t>(FileChooserOpcode::Response)) {
                     FileChooserResponse resp{};
                     std::memcpy(&resp, bcast.payload_, sizeof(resp));
-                    if (resp.request_id_ != *wp_chooser_req || resp.cancelled_) return;
+                    if (!*wp_chooser_req || resp.request_id_ != *wp_chooser_req) return;
+                    *wp_chooser_req = 0;
+                    if (resp.cancelled_) return;
                     if (resp.path_[0] == '\0') return;
                     wallpaper_path_input->setText(std::string(resp.path_));
                     WallpaperSetRequest wreq{};
@@ -1592,21 +1594,7 @@ int main(int argc, char** argv) {
                     frame.hide("brightness", bs.none_ != 0);
                 });
 
-            // Fetch persisted theme state and initialise controls to match.
-            g_xbus->Call("com.freebsdx.Theme",
-                static_cast<uint32_t>(ThemeOpcode::GetTheme),
-                {},
-                [dark_sw, accent_seg](const XBusMessage& resp) {
-                    ThemeState ts{};
-                    std::memcpy(&ts, resp.payload_, sizeof(ts));
-                    g_dark_mode  = (ts.dark_mode_ != 0);
-                    g_accent_idx = (ts.accent_idx_ <= 2u)
-                                   ? static_cast<int>(ts.accent_idx_) : 0;
-                    dark_sw->setValue(g_dark_mode);
-                    accent_seg->setSelected(g_accent_idx);
-                });
-
-            // And the desktop's font.
+            // The desktop's font.
             g_xbus->Call("com.freebsdx.FontManager", static_cast<uint32_t>(FontManagerOpcode::GetDesktopFont), {}, font_show);
 
             // Fetch power state to populate battery tile and restore settings.
