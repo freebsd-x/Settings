@@ -255,10 +255,11 @@ Page Accounts::page() {
         req.opcode_ = static_cast<uint32_t>(FileChooserOpcode::OpenFile);
         put(req.title_, "Choose Your Picture");
         put(req.filter_mime_, "image/*");
-        static uint32_t ids = 7000;
-        req.request_id_ = chooser_ = ++ids;
+        // (The desktop numbers it, and says the number at once: the answer has that one.)
+        chooser_ = 0;
         g_bus->Call("com.freebsdx.FileChooser", static_cast<uint32_t>(FileChooserOpcode::OpenFile),
-                    {reinterpret_cast<const uint8_t*>(&req), sizeof(req)}, nullptr);
+                    {reinterpret_cast<const uint8_t*>(&req), sizeof(req)},
+                    [this](const XBusMessage& m) { chooser_ = as<FileChooserResponse>(m).request_id_; });
     });
     browse->setAccessibilityLabel(fbx::xkit::tr("Choose a picture of yours"));
     auto none = button("No Picture", [this] { choose(""); });
