@@ -143,8 +143,16 @@ std::string passwordProblem(const std::string& a, const std::string& b) {
     return "";
 }
 
+// The disk's: typed when the computer starts, where every keyboard is a US one (install_plan.h).
+std::string diskPasswordProblem(const std::string& a, const std::string& b) {
+    if (a.size() < 8) return "At least 8 letters";
+    if (a.size() > sizeof(AccountPasswordRequest{}.next_)) return "At most 128 letters";
+    for (unsigned char c : a) if (c < 0x20 || c > 0x7e) return "Only English letters, digits and signs can be typed when the computer starts";
+    return a == b ? "" : "The two passwords aren't the same.";
+}
+
 void say(const std::shared_ptr<TextWidget>& t, const std::string& s) {
-    t->setText(s);
+    t->setText(fbx::xkit::tr(s));
     t->setVisibility(!s.empty());
     XApplication::requestFrame();
 }
@@ -277,6 +285,15 @@ Page Accounts::page() {
     change_password_ = button("Change Password", [this] { changePassword(); }, 150);
     again_->setOnSubmit([this](const std::string&) { changePassword(); });
 
+    // ── The disk's password ── (hidden until it's known that there is one)
+    disk_current_ = field("Current disk password", true);
+    disk_next_ = field("New disk password", true);
+    disk_again_ = field("New disk password again", true);
+    change_disk_ = button("Change Disk Password", [this] { changeDiskPassword(); });
+    disk_again_->setOnSubmit([this](const std::string&) { changeDiskPassword(); });
+    disk_says_ = text("", textSize(TextRole::Body));
+    disk_says_->setVisibility(false);
+
     // ── Other people ──
     people_rows_ = column({}, 8);
     new_login_ = field("User name, like sam", false);
@@ -300,6 +317,11 @@ Page Accounts::page() {
         {"Password", {
             {"password", column({current_, next_, again_, line({change_password_, password_says_})}, 8)},
         }},
+        {"Encrypted Disk", {
+            {"diskpassword", column({text("This computer asks for the disk's password each time it starts, on a US keyboard.", textSize(TextRole::Body)),
+                                     text("Keep it somewhere safe: without it nobody can open the disk again.", textSize(TextRole::Body)),
+                                     disk_current_, disk_next_, disk_again_, line({change_disk_, disk_says_})}, 8)},
+        }},
         {"Other People", {
             {"people", column({people_rows_, people_says_}, 8)},
             {"addperson", add_form_},
@@ -309,6 +331,7 @@ Page Accounts::page() {
 
 void Accounts::start(Frame& frame) {
     frame_ = &frame;
+    frame.hide("diskpassword", true);
     load();
 }
 
@@ -328,6 +351,10 @@ void Accounts::showMe(const AccountPerson& me) {
     me_row_->addChild(column({me_name_, me_kind_}, 4));
     if (name_->text().empty()) name_->setText(str(me.full_name_));
     add_form_->setVisibility(me.admin_ != 0);
+    if (me.admin_)
+        call(kService, AccountsOpcode::DiskPassword, AccountPasswordRequest{}, [this](const XBusMessage& m) {
+            if (frame_) frame_->hide("diskpassword", as<AccountResult>(m).result_ != 0);
+        });
     // (An administrator's last news stays: what was just done is said there.)
     static constexpr const char* kOnlyAdmin = "Only an administrator can add or remove people.";
     if (!me.admin_) say(people_says_, kOnlyAdmin);
@@ -394,6 +421,30 @@ void Accounts::changePassword() {
         say(password_says_, res == 0 ? "Your password has been changed." : why(res));
     });
     std::memset(&r, 0, sizeof(r));
+}
+
+void Accounts::changeDiskPassword() {
+    const std::string cur = disk_current_->text(), a = disk_next_->text(), b = disk_again_->text();
+    if (cur.empty()) { say(disk_says_, "Type the disk's current password."); return; }
+    if (const auto p = diskPasswordProblem(a, b); !p.empty()) { say(disk_says_, p); return; }
+    AccountPasswordRequest r{};
+    if (cur.size() > sizeof(r.current_)) { say(disk_says_, "The disk's current password isn't right."); return; }
+    std::memcpy(r.current_, cur.data(), cur.size());       // (all 128 may be used: no zero at the end then)
+    std::memcpy(r.next_, a.data(), a.size());
+    change_disk_->setEnabled(false);
+    say(disk_says_, "Checking…");
+    call(kService, AccountsOpcode::DiskPassword, r, [this](const XBusMessage& m) {
+        const int32_t res = as<AccountResult>(m).result_;
+        change_disk_->setEnabled(true);
+        disk_current_->setText(fbx::xkit::tr(""));
+        if (res == 0) { disk_next_->setText(fbx::xkit::tr("")); disk_again_->setText(fbx::xkit::tr("")); }
+        say(disk_says_, res == 0         ? "The disk's password has been changed."
+                      : res == -EACCES   ? "The disk's current password isn't right."
+                      : res == -EIO      ? "It couldn't be changed. The current password still opens the disk."
+                      : res == -EILSEQ   ? "Something went wrong. Copy your files to another disk before you restart this computer."
+                                         : why(res));
+    });
+    ::explicit_bzero(&r, sizeof(r));
 }
 
 void Accounts::addPerson() {
