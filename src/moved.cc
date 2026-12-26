@@ -197,7 +197,7 @@ void Moved::askShortcuts(uint32_t page) {
 // ── Date and time ───────────────────────────────────────────────────────────────
 
 Page Moved::time() {
-    now_ = text("", 26.0f);
+    now_ = text("", textSize(TextRole::Display));
     zone_now_ = text("", textSize(TextRole::Body));
     hour12_ = std::make_shared<SegmentedControlWidget>(std::vector<std::string>{fbx::xkit::tr("12 hours (3:05 PM)"), fbx::xkit::tr("24 hours (15:05)")}, 0,
                                                        [](int i) { call("Timezone", TimezoneOpcode::SetHour12, i == 0 ? 1u : 0u); }, 160.0f);
