@@ -89,6 +89,7 @@ static std::function<void(uint32_t plugged, uint32_t battery)> g_sleep_now, g_of
 static std::function<void(bool desktop)> g_power_rows;
 static std::function<void(const PowerProfileState&)> g_profile_now;    // the processor's power profile, as it is
 static std::function<void(const WallpaperSetRequest&)> g_wallpaper_now;  // the wallpaper there is
+static std::function<void(const PowerState&)> g_battery_now;            // the battery, as it is
 static std::function<void()> g_load_networks;                          // the last scan's networks, all of them
 
 static std::shared_ptr<Widget> radio_row(const std::shared_ptr<RadioGroupController>& group,
@@ -383,7 +384,7 @@ int main(int argc, char** argv) {
     wallpaper_path_input->setOnSubmit([wallpaper_fit](const std::string& path) {
         if (!g_xbus || path.empty()) return;
         WallpaperSetRequest req{};
-        std::strncpy(req.path_, path.c_str(), sizeof(req.path_) - 1);
+        if (!settings::fits(req.path_, path)) return;
         int idx = wallpaper_fit->selected();
         req.fit_mode_ = static_cast<uint32_t>(idx >= 0 ? idx : 0);
         g_xbus->Call("com.freebsdx.Wallpaper",
@@ -507,7 +508,7 @@ int main(int argc, char** argv) {
     tile_vrr
         ->setTitle(std::make_shared<TextWidget>(fbx::xkit::tr("Variable Refresh Rate"), textSize(TextRole::Subtitle)))
         .setSubtitle(std::make_shared<TextWidget>(
-            "Reduce tearing (FreeSync / G-Sync / AdaptiveSync)", textSize(TextRole::Body)))
+            fbx::xkit::tr("Reduce tearing (FreeSync / G-Sync / AdaptiveSync)"), textSize(TextRole::Body)))
         .setTrailing(vrr_sw);
 
     auto hdr_sw = std::make_shared<SwitchWidget>(false, [](bool v) {
@@ -525,7 +526,7 @@ int main(int argc, char** argv) {
     tile_hdr
         ->setTitle(std::make_shared<TextWidget>(fbx::xkit::tr("HDR Output"), textSize(TextRole::Subtitle)))
         .setSubtitle(std::make_shared<TextWidget>(
-            "High Dynamic Range — HDR10, 10-bit wide-gamut (BT.2020)", textSize(TextRole::Body)))
+            fbx::xkit::tr("High Dynamic Range — HDR10, 10-bit wide-gamut (BT.2020)"), textSize(TextRole::Body)))
         .setTrailing(hdr_sw);
 
 
@@ -559,8 +560,7 @@ int main(int argc, char** argv) {
             if (!g_xbus || selected_ssid->empty()) return;
             WifiConnectRequest req{};
             std::strncpy(req.ssid_, selected_ssid->c_str(), sizeof(req.ssid_) - 1);
-            std::strncpy(req.passphrase_, passphrase_input->text().c_str(),
-                         sizeof(req.passphrase_) - 1);
+            if (!settings::fits(req.passphrase_, passphrase_input->text())) return;
             g_xbus->Call("com.freebsdx.Network",
                 static_cast<uint32_t>(NetworkOpcode::Connect),
                 {reinterpret_cast<const uint8_t*>(&req), sizeof(req)},
@@ -678,8 +678,7 @@ int main(int argc, char** argv) {
         [vpn_import_input, vpn_import_note]() {
             if (!g_xbus) return;
             VpnImportRequest req{};
-            std::strncpy(req.path_, vpn_import_input->text().c_str(),
-                         sizeof(req.path_) - 1);
+            if (!settings::fits(req.path_, vpn_import_input->text())) return;
             g_xbus->Call("com.freebsdx.VPN",
                 static_cast<uint32_t>(VpnOpcode::ImportConfig),
                 {reinterpret_cast<const uint8_t*>(&req), sizeof(req)},
@@ -688,7 +687,7 @@ int main(int argc, char** argv) {
                     std::memcpy(&st, resp.payload_, sizeof(st));
                     st.message_[sizeof(st.message_) - 1] = st.interface_[sizeof(st.interface_) - 1] = '\0';
                     vpn_import_note->setText(st.failed_ ? std::string(st.message_)
-                                                        : std::string("Added as ") + st.interface_ + ".");
+                                                        : fbx::xkit::trf("Added as {0}.", {st.interface_}));
                     if (!st.failed_) vpn_import_input->setText(fbx::xkit::tr(""));
                 });
         });
@@ -755,7 +754,7 @@ int main(int argc, char** argv) {
     auto tile_about = std::make_shared<ListTileWidget>();
     tile_about
         ->setTitle(std::make_shared<TextWidget>(fbx::xkit::tr("About This Device"), textSize(TextRole::Subtitle)))
-        .setSubtitle(std::make_shared<TextWidget>("FreeBSD-X 1.0 on " + os_release(), textSize(TextRole::Body)));
+        .setSubtitle(std::make_shared<TextWidget>(fbx::xkit::trf("FreeBSD-X 1.0 on {0}", {os_release()}), textSize(TextRole::Body)));
 
     // The first-sign-in welcome (#41), whenever it's wanted again ("again": not a first
     // sign-in, so it leaves welcome.done alone).
@@ -809,11 +808,13 @@ int main(int argc, char** argv) {
         folder_col->clearChildren();
         auto none = std::make_shared<TextWidget>(fbx::xkit::tr("No app has one."), textSize(TextRole::Body));
         folder_col->addChild(none);
-        askFolder(0, [folder_col, none](const MediaFolderEntry& e) {
+        static uint32_t asked = 0;                       // (an older list still coming in is dropped)
+        askFolder(0, [folder_col, none, mine = ++asked](const MediaFolderEntry& e) {
+            if (mine != asked) return;
             none->setVisibility(false);
             const std::string app = e.app_;
-            const std::string name = app == "musicplayer" ? "Music Player" : app == "videoplayer" ? "Video Player" : app == "imageviewer" ? "Image Viewer" : app;
-            auto text = std::make_shared<TextWidget>(name + " may read " + e.folder_, textSize(TextRole::Body));
+            const std::string name = app == "musicplayer" ? fbx::xkit::tr("Music Player") : app == "videoplayer" ? fbx::xkit::tr("Video Player") : app == "imageviewer" ? fbx::xkit::tr("Image Viewer") : app;
+            auto text = std::make_shared<TextWidget>(fbx::xkit::trf("{0} may read {1}", {name, e.folder_}), textSize(TextRole::Body));
             auto stop = std::make_shared<ButtonWidget>(fbx::xkit::tr("Take Back"), [app]() {
                 if (!g_xbus) return;
                 MediaFolderEntry r{};
@@ -935,8 +936,8 @@ int main(int argc, char** argv) {
     auto power_ask = std::make_shared<FlexColumn>();
     auto askPower = [power_ask](const char* question, const char* yes, const char* service, uint32_t op) {
         power_ask->clearChildren();
-        auto label = std::make_shared<TextWidget>(question, textSize(TextRole::Body));
-        auto go = std::make_shared<ButtonWidget>(yes, [power_ask, service, op]() {
+        auto label = std::make_shared<TextWidget>(fbx::xkit::tr(question), textSize(TextRole::Body));
+        auto go = std::make_shared<ButtonWidget>(fbx::xkit::tr(yes), [power_ask, service, op]() {
             if (g_xbus) g_xbus->Call(service, op, {}, [](const XBusMessage&) {});
             power_ask->clearChildren();
         });
@@ -992,8 +993,8 @@ int main(int argc, char** argv) {
         profile_group->select(static_cast<int>(ps.profile_));
         *profile_known = true;
         if (ps.cpu_freq_mhz_ == 0) return;
-        std::string txt = "CPU: " + std::to_string(ps.cpu_freq_mhz_) + " MHz";
-        if (ps.cpu_max_mhz_ > 0) txt += "  (max " + std::to_string(ps.cpu_max_mhz_) + " MHz)";
+        const std::string now = std::to_string(ps.cpu_freq_mhz_), most = std::to_string(ps.cpu_max_mhz_);
+        const std::string txt = ps.cpu_max_mhz_ > 0 ? fbx::xkit::trf("CPU: {0} MHz  (max {1} MHz)", {now, most}) : fbx::xkit::trf("CPU: {0} MHz", {now});
         cpu_freq_label->setText(txt);
     };
 
@@ -1147,6 +1148,21 @@ int main(int argc, char** argv) {
         {"system", ICON_INFO, "System", and_then({{"", {{"", tile_about}, {"welcome", tile_welcome}, {"seats", tile_seats_info}}}}, advanced.system())},
         advanced.page(),
     });
+    g_battery_now = [battery_label](const PowerState& ps) {
+        const bool none = ps.battery_state_ == 3;            // (a desktop computer)
+        for (const char* row : {"battery", "lid", "sleepbattery", "screenoffbattery"}) frame.hide(row, none);
+        if (g_power_rows) g_power_rows(none);
+        if (none) { battery_label->setText(fbx::xkit::tr("No battery")); return; }
+        const auto hm = [](uint32_t m) {
+            return m >= 60 ? fbx::xkit::trf("{0} h {1} min", {std::to_string(m / 60), std::format("{:02}", m % 60)}) : fbx::xkit::trf("{0} min", {std::to_string(m)});
+        };
+        std::string how;
+        if (ps.battery_state_ == 1)      how = ps.time_to_full_ != 0xFFFFFFFFu ? fbx::xkit::trf("Charging, full in {0}", {hm(ps.time_to_full_)}) : fbx::xkit::tr("Charging");
+        else if (ps.battery_state_ == 2) how = fbx::xkit::tr(ps.battery_life_ >= 99 ? "Full" : "Plugged in, not charging");
+        else if (ps.critical_)           how = fbx::xkit::tr("Nearly empty: plug in now");
+        else if (ps.time_remaining_ != 0xFFFFFFFFu) how = fbx::xkit::trf("{0} left", {hm(ps.time_remaining_)});
+        battery_label->setText(std::to_string(ps.battery_life_) + "%" + (how.empty() ? "" : " — " + how) + "  (" + fbx::xkit::tr(ps.on_ac_ ? "Plugged in" : "On battery") + ")");
+    };
     auto root = frame.build();
     g_screen = [vrr_sw, hdr_sw](const DisplayOutputInfo& o) {
         frame.hide("vrr", !o.vrr_capable_);
@@ -1212,7 +1228,7 @@ int main(int argc, char** argv) {
             char* end = nullptr;
             const long level = std::strtol(value.c_str(), &end, 10);
             if (value.empty() || *end || level < 0 || level > 100) return;
-            doing = "set the screen brightness to " + std::to_string(level) + "%";
+            doing = fbx::xkit::trf("set the screen brightness to {0}%", {std::to_string(level)});
             act = [level, brightness_slider] {
                 BacklightState bs{};
                 bs.level_ = static_cast<uint32_t>(level);
@@ -1236,7 +1252,7 @@ int main(int argc, char** argv) {
                 wifi_sw->setValue(false);
             };
         } else if (key == "wifi" && !value.empty() && value.size() < sizeof(WifiConnectRequest{}.ssid_)) {
-            doing = "connect to the Wi-Fi network \u201c" + value + "\u201d (with its saved password)";
+            doing = fbx::xkit::trf("connect to the Wi-Fi network “{0}” (with its saved password)", {value});
             act = [value] {
                 WifiConnectRequest req{};
                 std::strncpy(req.ssid_, value.c_str(), sizeof(req.ssid_) - 1);
@@ -1265,7 +1281,7 @@ int main(int argc, char** argv) {
     page->addChild(root);
 
     return XApplication::Run(page, "/tmp/freebsdx.sock", true, false,
-        [font_show, battery_label, sleep_stepper, lid_group, nightshift_sw,
+        [font_show, sleep_stepper, lid_group, nightshift_sw,
          brightness_slider, bt_sw, bt_device_col,
          wifi_status_label, wifi_sw,
          vpn_status_label, vpn_sw, vpn_import_input,
@@ -1367,6 +1383,11 @@ int main(int argc, char** argv) {
                         if (g_bt_state) g_bt_state(st);
                         if (g_load_bt_devices) g_load_bt_devices();
                     }
+                    return;
+                }
+
+                if (svc == "com.freebsdx.Power" && op == static_cast<uint32_t>(PowerOpcode::PowerChanged)) {
+                    if (g_battery_now) g_battery_now(settings::as<PowerState>(bcast));
                     return;
                 }
 
@@ -1601,31 +1622,7 @@ int main(int argc, char** argv) {
             g_xbus->Call("com.freebsdx.Power",
                 static_cast<uint32_t>(PowerOpcode::GetPowerState),
                 {},
-                [battery_label](const XBusMessage& resp) {
-                    PowerState ps{};
-                    std::memcpy(&ps, resp.payload_, sizeof(ps));
-                    std::string txt;
-                    for (const char* row : {"battery", "lid"}) frame.hide(row, ps.battery_state_ == 3);   // (a desktop computer)
-                    for (const char* row : {"sleepbattery", "screenoffbattery"}) frame.hide(row, ps.battery_state_ == 3);
-                    if (g_power_rows) g_power_rows(ps.battery_state_ == 3);
-                    if (ps.battery_state_ == 3) {
-                        txt = "No battery";
-                    } else {
-                        const auto hm = [](uint32_t m) {
-                            return m >= 60 ? std::to_string(m / 60) + " h " + (m % 60 < 10 ? "0" : "") + std::to_string(m % 60) + " min"
-                                           : std::to_string(m) + " min";
-                        };
-                        txt = std::to_string(ps.battery_life_) + "%";
-                        if (ps.battery_state_ == 1)
-                            txt += ps.time_to_full_ != 0xFFFFFFFFu ? " — Charging, full in " + hm(ps.time_to_full_) : " — Charging";
-                        else if (ps.battery_state_ == 2) txt += ps.battery_life_ >= 99 ? " — Full" : " — Plugged in, not charging";
-                        else if (ps.critical_)           txt += " — Nearly empty: plug in now";
-                        else if (ps.time_remaining_ != 0xFFFFFFFFu)
-                            txt += " — " + fbx::xkit::trf("{0} left", {hm(ps.time_remaining_)});
-                        txt += ps.on_ac_ ? "  (Plugged in)" : "  (On battery)";
-                    }
-                    battery_label->setText(txt);
-                });
+                [](const XBusMessage& resp) { if (g_battery_now) g_battery_now(settings::as<PowerState>(resp)); });
 
             g_xbus->Call("com.freebsdx.NightLight",
                 static_cast<uint32_t>(NightLightOpcode::GetState), {},

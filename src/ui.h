@@ -2,6 +2,7 @@
 // What every page of Settings is made of.
 #include "shared/protocol/system.h"
 #include "xkit/application.h"
+#include "xkit/dialog.h"
 #include "xkit/theme.h"
 #include "xkit/translator.h"
 #include "xkit/widget.h"
@@ -85,6 +86,16 @@ template <size_t N>
 std::string str(const char (&c)[N]) { return std::string(c, ::strnlen(c, N)); }
 template <size_t N>
 void put(char (&c)[N], const std::string& s) { std::memset(c, 0, N); std::memcpy(c, s.data(), std::min(s.size(), N - 1)); }
+
+// What's typed, if there's room for all of it: cut short it would be something else (a folder
+// that isn't there, half a sentence). If there isn't, it says so, and nothing is to be sent.
+template <size_t N>
+bool fits(char (&c)[N], const std::string& s) {
+    put(c, s);
+    if (s.size() < N) return true;
+    Dialog::alert("That's too long", "There isn't room for all of it, so nothing was changed. Try something shorter.");
+    return false;
+}
 
 // Asks a service ("Pointer"), or tells it something. Nothing, before there's a connection.
 extern XBusClient* g_bus;

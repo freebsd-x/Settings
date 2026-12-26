@@ -31,6 +31,7 @@ private:
     Frame* frame_ = nullptr;
     fbx::shared::AccountPerson me_{};
     std::vector<fbx::shared::AccountPerson> people_, coming_;
+    uint32_t people_asked_ = 0;                  // the last list asked for: only its answers count
     uint32_t chooser_ = 0;                    // the file chooser's request, ours
 
     std::shared_ptr<FlexRow> me_row_;

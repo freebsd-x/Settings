@@ -18,6 +18,7 @@ public:
     void open(const std::string& what);
     // What this computer hasn't got isn't shown: a row, or (with all its rows) a page.
     void hide(const std::string& id, bool hidden);
+    std::function<void()> each_frame;             // called once a frame: what goes on by itself (a clock)
     void back();
 
 private:

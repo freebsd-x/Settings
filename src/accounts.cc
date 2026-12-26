@@ -189,7 +189,7 @@ std::string Accounts::why(int32_t r) {
     case ENOENT:   return "It isn't there.";
     case ENOTCONN: return "The system's account service isn't running.";
     case EAGAIN:   return "Busy with another change. Try again in a moment.";
-    default:       return "It couldn't be done (error " + std::to_string(-r) + ").";
+    default:       return fbx::xkit::trf("It couldn't be done (error {0}).", {std::to_string(-r)});
     }
 }
 
@@ -338,7 +338,6 @@ void Accounts::start(Frame& frame) {
 
 void Accounts::load() {
     call(kService, AccountsOpcode::Me, uint32_t{0}, [this](const XBusMessage& m) { showMe(as<AccountPerson>(m)); });
-    coming_.clear();
     loadPeople(0);
 }
 
@@ -359,14 +358,15 @@ void Accounts::showMe(const AccountPerson& me) {
     // (An administrator's last news stays: what was just done is said there.)
     static constexpr const char* kOnlyAdmin = "Only an administrator can add or remove people.";
     if (!me.admin_) say(people_says_, kOnlyAdmin);
-    else if (people_says_->text() == kOnlyAdmin) say(people_says_, "");
+    else if (people_says_->text() == fbx::xkit::tr(kOnlyAdmin)) say(people_says_, "");
     XApplication::requestFrame();
 }
 
 void Accounts::loadPeople(uint32_t page) {
-    call(kService, AccountsOpcode::People, page, [this, page](const XBusMessage& m) {
+    if (page == 0) { ++people_asked_; coming_.clear(); }     // (an older list still coming in is dropped)
+    call(kService, AccountsOpcode::People, page, [this, page, asked = people_asked_](const XBusMessage& m) {
         const auto pg = as<AccountPage>(m);
-        if (pg.page_ != page) return;
+        if (asked != people_asked_ || pg.page_ != page) return;
         for (uint32_t i = 0; i < std::min<uint32_t>(pg.count_, 2); ++i) coming_.push_back(pg.entries_[i]);
         if (pg.has_more_ && page < 100) { loadPeople(page + 1); return; }
         people_ = std::move(coming_);
@@ -377,7 +377,7 @@ void Accounts::loadPeople(uint32_t page) {
             const std::string pic = p.me_ ? myPicture() : (p.has_picture_ ? facesKept() + "/" + login : "");
             Widgets row{pictureOf(pic, name, 40),
                         column({text(p.me_ ? fbx::xkit::trf("{0} (you)", {name}) : name, textSize(TextRole::Subtitle)),
-                                text(std::string(p.admin_ ? "Administrator" : "Standard user") + " · " + login, textSize(TextRole::Body))}, 2),
+                                text(fbx::xkit::tr(p.admin_ ? "Administrator" : "Standard user") + " · " + login, textSize(TextRole::Body))}, 2),
                         std::make_shared<Spacer>(0, 1)};
             row.back()->setFlexGrow(1);
             if (me_.admin_ && !p.me_) {
@@ -466,7 +466,7 @@ void Accounts::addPerson() {
             for (const auto& f : {new_login_, new_name_, new_password_, new_again_}) f->setText(fbx::xkit::tr(""));
             new_admin_->setValue(false);
         }
-        say(add_says_, res == 0 ? "Added " + name + ". They can sign in now." : why(res));
+        say(add_says_, res == 0 ? fbx::xkit::trf("Added {0}. They can sign in now.", {name}) : why(res));
     });
     std::memset(&r, 0, sizeof(r));
 }
@@ -478,11 +478,11 @@ void Accounts::removePerson(const std::string& login, const std::string& name) {
         r.delete_files_ = delete_files ? 1 : 0;
         call(kService, AccountsOpcode::RemovePerson, r, [this, name](const XBusMessage& m) {
             const int32_t res = as<AccountResult>(m).result_;
-            say(people_says_, res == 0 ? "Removed " + name + "." : why(res));
+            say(people_says_, res == 0 ? fbx::xkit::trf("Removed {0}.", {name}) : why(res));
         });
     };
     Dialog::show(fbx::xkit::trf("Remove {0}?", {name}),
-                 "They won't be able to sign in any more. Their files can be kept, in /home/" + login + ", or deleted.",
+                 fbx::xkit::trf("They won't be able to sign in any more. Their files can be kept, in {0}, or deleted.", {"/home/" + login}),
                  {{"Cancel", nullptr},
                   {"Keep Their Files", [go] { go(false); }},
                   {"Delete Their Files", [go] { go(true); }, true}});

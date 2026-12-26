@@ -178,7 +178,9 @@ void Moved::askLanguages() {
 }
 
 void Moved::askShortcuts(uint32_t page) {
-    call("KeyboardShortcuts", KeyboardShortcutOpcode::ListShortcuts, page, [this, page](const XBusMessage& m) {
+    if (page == 0) ++shortcuts_asked_;
+    call("KeyboardShortcuts", KeyboardShortcutOpcode::ListShortcuts, page, [this, page, asked = shortcuts_asked_](const XBusMessage& m) {
+        if (asked != shortcuts_asked_) return;
         const auto p = as<KeyShortcutPage>(m);
         if (!p.valid_ || page > 100) return;
         const std::string what = str(p.action_);
@@ -254,14 +256,23 @@ void Moved::showTime(const TimezoneState& t) {
     // Its date as well, as it is there.
     const std::time_t then = std::time(nullptr) + t.utc_offset_sec_;
     std::tm tm{};
-    char day[64]{};
-    if (::gmtime_r(&then, &tm)) std::strftime(day, sizeof(day), "%A, %e %B %Y", &tm);
-    zone_now_->setText(std::string(day) + "  ·  " + city + "  ·  " + str(t.display_name_));
+    std::string day;
+    if (::gmtime_r(&then, &tm)) day = fbx::xkit::localTime(tm, "%A, %e %B %Y", fbx::xkit::kYear | fbx::xkit::kMonthDay | fbx::xkit::kWeekday, false);
+    zone_now_->setText(day + "  ·  " + city + "  ·  " + str(t.display_name_));
     if (other) showZones();
     XApplication::requestFrame();
 }
 
 void Moved::askTime() { call("Timezone", TimezoneOpcode::GetTZ, 0u, [this](const XBusMessage& m) { showTime(as<TimezoneState>(m)); }); }
+
+// Each new minute the time is asked for again (the zone's own summer time with it).
+void Moved::tick() {
+    const std::time_t now = std::time(nullptr) / 60;
+    if (now == minute_) return;
+    const bool first = minute_ == 0;
+    minute_ = now;
+    if (!first) askTime();
+}
 
 // ── Apps ────────────────────────────────────────────────────────────────────────
 
@@ -272,7 +283,9 @@ std::vector<Section> Moved::apps() {
 }
 
 void Moved::askDefaults(uint32_t page) {
-    call("DefaultApps", DefaultAppsOpcode::ListDefaults, page, [this, page](const XBusMessage& m) {
+    if (page == 0) ++defaults_asked_;
+    call("DefaultApps", DefaultAppsOpcode::ListDefaults, page, [this, page, asked = defaults_asked_](const XBusMessage& m) {
+        if (asked != defaults_asked_) return;
         const auto p = as<DefaultAppPage>(m);
         if (!p.valid_ || page > 50) return;
         const std::string category = str(p.category_);
@@ -288,7 +301,8 @@ void Moved::askChoices(const std::string& category, uint32_t i, std::vector<Defa
     DefaultAppChoice ask{};
     put(ask.category_, category);
     ask.index_ = i;
-    call("DefaultApps", DefaultAppsOpcode::ListChoices, ask, [this, category, i, so_far, row](const XBusMessage& m) mutable {
+    call("DefaultApps", DefaultAppsOpcode::ListChoices, ask, [this, category, i, so_far, row, asked = defaults_asked_](const XBusMessage& m) mutable {
+        if (asked != defaults_asked_) return;            // (the rows are others by now)
         const auto c = as<DefaultAppChoice>(m);
         if (i < c.total_ && i < 50) {
             so_far.push_back(c);
@@ -302,14 +316,16 @@ void Moved::askChoices(const std::string& category, uint32_t i, std::vector<Defa
         auto pick = std::make_shared<DropdownWidget>(std::move(names), chosen, [so_far](int at) {
             if (at >= 0 && at < static_cast<int>(so_far.size())) call("DefaultApps", DefaultAppsOpcode::SetDefault, so_far[static_cast<size_t>(at)]);
         });
-        pick->setAccessibilityLabel(category);
+        pick->setAccessibilityLabel(fbx::xkit::tr(category));
         t->setTrailing(pick);
         XApplication::requestFrame();
     });
 }
 
 void Moved::askStartup(uint32_t page) {
-    call("LoginItems", LoginItemOpcode::ListItems, page, [this, page](const XBusMessage& m) {
+    if (page == 0) ++startup_asked_;
+    call("LoginItems", LoginItemOpcode::ListItems, page, [this, page, asked = startup_asked_](const XBusMessage& m) {
+        if (asked != startup_asked_) return;
         const auto p = as<LoginItemPage>(m);
         if (!p.valid_ || page > 300) return;
         const std::string name = str(p.app_name_);
@@ -339,7 +355,9 @@ std::vector<Section> Moved::permissions() {
 void Moved::askPrivacy() { call("Privacy", PrivacyOpcode::GetStatus, 0u, [this](const XBusMessage& m) { heard(m); }); }
 
 void Moved::askPermissions(uint32_t page) {
-    call("AppSandbox", AppSandboxOpcode::ListApps, page, [this, page](const XBusMessage& m) {
+    if (page == 0) ++allowed_asked_;
+    call("AppSandbox", AppSandboxOpcode::ListApps, page, [this, page, asked = allowed_asked_](const XBusMessage& m) {
+        if (asked != allowed_asked_) return;
         const auto p = as<AppSandboxPage>(m);
         if (page == 0) {
             allowed_->clearChildren();
@@ -358,7 +376,7 @@ void Moved::askPermissions(uint32_t page) {
                 r.allowed_ = v;
                 call("AppSandbox", AppSandboxOpcode::SetPermission, r);
             });
-            on->setAccessibilityLabel(name + ": " + c.may);
+            on->setAccessibilityLabel(name + ": " + fbx::xkit::tr(c.may));
             const auto first = std::dynamic_pointer_cast<ListTileWidget>(allowed_->childAt(0));
             const bool none = allowed_->childCount() == 1 && first && !first->trailing();
             addTo(allowed_, tile(name, c.may, on), none);
@@ -422,6 +440,7 @@ void Moved::askVolumes(uint32_t page) {
 
 void Moved::start(Frame& frame) {
     frame_ = &frame;
+    frame.each_frame = [this] { tick(); };
     askPointer();
     askKeyboard();
     askLanguages();

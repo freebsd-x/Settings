@@ -22,6 +22,7 @@ public:
 
     void start(Frame& frame);                    // there's a connection: ask how it all is
     void heard(const XBusMessage& m);            // something changed, here or elsewhere
+    void tick();                                 // each frame: the clock
 
 private:
     void askPointer();
@@ -63,6 +64,10 @@ private:
     std::shared_ptr<SegmentedControlWidget> hour12_;
 
     std::shared_ptr<FlexColumn> defaults_, startup_, allowed_, disks_;
+    // The last of each asked for: a list changed twice in a moment is asked for twice, and
+    // the older answers, still coming in, were added to the newer ones.
+    uint32_t shortcuts_asked_ = 0, defaults_asked_ = 0, startup_asked_ = 0, allowed_asked_ = 0;
+    std::time_t minute_ = 0;
     std::shared_ptr<SwitchWidget> camera_, microphone_;
 };
 

@@ -127,14 +127,13 @@ Page Advanced::page() {
     auto proxy_save = button("Save", [this] {
         ProxyConfig p = proxy_now_;
         p.mode_ = proxy_->selected() == 1 ? 2 : 0;
-        put(p.http_host_, proxy_host_->text());
+        if (!fits(p.http_host_, proxy_host_->text()) || !fits(p.no_proxy_, proxy_not_->text())) return;
         const int port = std::atoi(proxy_port_->text().c_str());
         if (p.mode_ && (!p.http_host_[0] || port < 1 || port > 65535)) {
             Dialog::alert("The proxy isn't saved", "It needs a name or an address, and a port from 1 to 65535.");
             return;
         }
         p.http_port_ = p.https_port_ = static_cast<uint16_t>(std::clamp(port, 0, 65535));
-        put(p.no_proxy_, proxy_not_->text());
         call("Proxy", ProxyOpcode::SetConfig, p);
     }, "Save the proxy");
     dns_ = field("First server, as 9.9.9.9", 200);
@@ -142,8 +141,7 @@ Page Advanced::page() {
     auto dns_save = button("Save", [this] {
         if (dns_->text().empty()) { Dialog::alert("The servers aren't saved", "The first one needs an address."); return; }
         DnsResolverConfig c = dns_now_;
-        put(c.primary_, dns_->text());
-        put(c.secondary_, dns2_->text());
+        if (!fits(c.primary_, dns_->text()) || !fits(c.secondary_, dns2_->text())) return;
         call("DnsConfig", DnsConfigOpcode::SetConfig, c);
     }, "Save the name servers");
     adblock_says_ = text("", textSize(TextRole::Body));
@@ -169,7 +167,7 @@ Page Advanced::page() {
     auto wol_add = button("Add", [this, wol_name, wol_mac] {
         if (wol_name->text().empty() || wol_mac->text().size() != 17) { Dialog::alert("It isn't added", "It needs a name, and a network address such as 00:11:22:33:44:55."); return; }
         WakeOnLanTarget t{};
-        put(t.name_, wol_name->text());
+        if (!fits(t.name_, wol_name->text())) return;
         put(t.mac_, wol_mac->text());
         call("WakeOnLan", WakeOnLanOpcode::AddTarget, t, [this](const XBusMessage&) { reload("wake"); });
         wol_name->setText(fbx::xkit::tr(""));
@@ -193,7 +191,7 @@ Page Advanced::page() {
             ServiceRequest r{};
             put(r.name_, name);
             auto b = on ? button("Stop", asks(fbx::xkit::trf("Stop {0}?", {name}), "What needs it stops working until it's started again, or the computer is restarted.", "Stop",
-                                              [r] { call("Services", ServiceOpcode::StopService, r); }), "Stop " + name)
+                                              [r] { call("Services", ServiceOpcode::StopService, r); }), fbx::xkit::trf("Stop {0}", {name}))
                         : button("Start", [r] { call("Services", ServiceOpcode::StartService, r); }, fbx::xkit::trf("Start {0}", {name}));
             add(l, tile(name, on ? trFormat("Running (process {})", e.pid_) : "Not running", b));
         });
@@ -205,9 +203,9 @@ Page Advanced::page() {
             put(r.name_, name);
             auto what = line({});
             if (!e.next_boot_) what->addChild(button("Use Next", asks(fbx::xkit::trf("Start from {0}?", {name}), "The next time the computer starts, it starts from this copy. What's running now stays as it is.", "Use Next",
-                                                                      [r] { call("BootEnv", BeOpcode::ActivateBE, r); }), "Use " + name + " next time"));
+                                                                      [r] { call("BootEnv", BeOpcode::ActivateBE, r); }), fbx::xkit::trf("Use {0} next time", {name})));
             if (!e.next_boot_ && !e.active_) what->addChild(button("Delete", asks(fbx::xkit::trf("Delete {0}?", {name}), "This copy of the system is gone then. It can't be undone.", "Delete",
-                                                                                  [r] { call("BootEnv", BeOpcode::DeleteBE, r); }), "Delete " + name));
+                                                                                  [r] { call("BootEnv", BeOpcode::DeleteBE, r); }), fbx::xkit::trf("Delete {0}", {name})));
             add(l, tile(name, joined({str(e.created_), e.active_ ? fbx::xkit::tr("In use now") : "", e.next_boot_ ? fbx::xkit::tr("Used next time") : ""}), what));
         });
     });
@@ -217,7 +215,7 @@ Page Advanced::page() {
             KmodUnloadRequest r{};
             put(r.name_, name);
             add(l, tile(name, std::format("{} KB", e.size_kb_), e.refs_ ? nullptr : button("Unload", asks(fbx::xkit::trf("Unload {0}?", {name}), "What it drives stops working until the computer is restarted.", "Unload",
-                                                                                                         [r] { call("KernelModules", KmodOpcode::UnloadModule, r); }), "Unload " + name)));
+                                                                                                         [r] { call("KernelModules", KmodOpcode::UnloadModule, r); }), fbx::xkit::trf("Unload {0}", {name}))));
         }, 120);
     });
     auto jails = listed("jails", "Jails", "Parts of the system that run apart from the rest", "None is running.", [this] {
@@ -251,8 +249,7 @@ Page Advanced::page() {
     auto env_add = button("Set", [env_name, env_value] {
         if (env_name->text().empty()) return;
         EnvSetRequest r{};
-        put(r.key_, env_name->text());
-        put(r.value_, env_value->text());
+        if (!fits(r.key_, env_name->text()) || !fits(r.value_, env_value->text())) return;
         call("EnvVars", EnvVarOpcode::SetVar, r);
         env_name->setText(fbx::xkit::tr(""));
         env_value->setText(fbx::xkit::tr(""));
@@ -291,7 +288,7 @@ Page Advanced::page() {
             r.session_id_ = e.session_id_;
             add(l, tile(who, joined({str(e.type_), str(e.source_), when(static_cast<std::time_t>(e.login_time_))}),
                         str(e.type_) == "graphical" ? nullptr : button("End", asks(fbx::xkit::trf("End this login of {0}?", {who}), "The programs started in it are ended, without saving.", "End",
-                                                                                  [r] { call("Sessions", SessionOpcode::KillSession, r); }), "End the login of " + who)));
+                                                                                  [r] { call("Sessions", SessionOpcode::KillSession, r); }), fbx::xkit::trf("End the login of {0}", {who}))));
         });
     });
     auto drives = listed("drives", "Disk health", "What the disks say about themselves", "No disk tells.", [this] {
@@ -364,10 +361,7 @@ std::vector<Section> Advanced::network() {
         if (host->text().empty() || share->text().empty() || at->text().empty()) { Dialog::alert("It isn't connected", "It needs the computer, the folder on it, and where to show it."); return; }
         if (password->text().size() >= sizeof(NetworkShareMountRequest{}.password_)) { Dialog::alert("It isn't connected", "The password is too long: 27 letters at most."); return; }
         NetworkShareMountRequest r{};
-        put(r.host_, host->text());
-        put(r.share_, share->text());
-        put(r.mountpoint_, at->text());
-        put(r.user_, user->text());
+        if (!fits(r.host_, host->text()) || !fits(r.share_, share->text()) || !fits(r.mountpoint_, at->text()) || !fits(r.user_, user->text())) return;
         put(r.password_, password->text());
         r.protocol_ = kind->selected() == 1 ? 1 : 0;
         call("NetworkShare", NetworkShareMountOpcode::Mount, r);
@@ -378,7 +372,7 @@ std::vector<Section> Advanced::network() {
             if (!p.valid_) return;
             NetworkShareRequest r{};
             r.share_id_ = p.share_id_;
-            const std::string name = str(p.share_) + " on " + str(p.host_);
+            const std::string name = fbx::xkit::trf("{0} on {1}", {str(p.share_), str(p.host_)});
             add(l, tile(name, joined({str(p.mountpoint_), p.mounted_ ? fbx::xkit::tr("Connected") : fbx::xkit::tr("Not connected")}),
                         p.mounted_ ? button("Disconnect", [r] { call("NetworkShare", NetworkShareMountOpcode::Unmount, r); }, fbx::xkit::trf("Disconnect {0}", {name})) : nullptr));
         });
@@ -388,7 +382,7 @@ std::vector<Section> Advanced::network() {
             FileSyncActionRequest r{};
             put(r.name_, str(e.name_));
             const bool paused = e.state_ == 2;
-            add(l, tile(str(e.name_), joined({str(e.path_), paused ? "Paused" : e.state_ == 1 ? trFormat("{}% done", e.progress_) : e.state_ == 3 ? "It has a problem" : "Up to date"}),
+            add(l, tile(str(e.name_), joined({str(e.path_), paused ? fbx::xkit::tr("Paused") : e.state_ == 1 ? trFormat("{}% done", e.progress_) : e.state_ == 3 ? fbx::xkit::tr("It has a problem") : fbx::xkit::tr("Up to date")}),
                         button(paused ? "Go On" : "Pause", [r, paused] { call("FileSync", paused ? FileSyncOpcode::ResumeJob : FileSyncOpcode::PauseJob, r); }, fbx::xkit::trf(paused ? "Go on with {0}" : "Pause {0}", {str(e.name_)}))));
         });
     });
@@ -483,7 +477,7 @@ Section Advanced::battery() {
     return {"What Uses It", {{"batteryhealth", t}, {"energy", listed("energy", "Energy by app", "Over the last half minute", "Nothing uses much.", [this] {
         entries<EnergyPage>("energy", "Energy", EnergyOpcode::ListUsage, [](const EnergyEntry& e, List& l) {
             constexpr const char* kHow[] = {"Little", "Some", "Much", "Very much"};
-            add(l, tile(str(e.app_name_), joined({kHow[std::min(e.impact_, 3u)], trFormat("{}% of the processor", e.cpu_avg_pct_)})));
+            add(l, tile(str(e.app_name_), joined({fbx::xkit::tr(kHow[std::min(e.impact_, 3u)]), trFormat("{}% of the processor", e.cpu_avg_pct_)})));
         }, 7);
     })}}};
 }
@@ -494,7 +488,7 @@ Section Advanced::gestures() {
     const auto step = [this, send](uint32_t GestureConfig::* of, const char* says) {
         auto s = std::make_shared<StepperWidget>(50.0f, 0.0f, 100.0f, 10.0f, [this, send, of](float v) { gestures_now_.*of = static_cast<uint32_t>(std::lround(v)); send(); });
         s->setWidth(150.0f);
-        s->setAccessibilityLabel(says);
+        s->setAccessibilityLabel(fbx::xkit::tr(says));
         return s;
     };
     three_ = step(&GestureConfig::swipe3_sensitivity_, "How easily three fingers swipe");
@@ -509,8 +503,7 @@ Section Advanced::replacements() {
     auto put_in = button("Add", [from, to] {
         if (from->text().empty() || to->text().empty()) return;
         TextReplacementAddRequest r{};
-        put(r.shortcut_, from->text());
-        put(r.phrase_, to->text());
+        if (!fits(r.shortcut_, from->text()) || !fits(r.phrase_, to->text())) return;
         call("TextReplacement", TextReplacementOpcode::AddShortcut, r);
         from->setText(fbx::xkit::tr(""));
         to->setText(fbx::xkit::tr(""));
@@ -533,7 +526,7 @@ std::vector<Section> Advanced::apps() {
         const int m = std::atoi(most->text().c_str());
         if (app->text().empty() || m < 1 || m > 1440) { Dialog::alert("No limit is set", "It needs the name of an app, and 1 to 1440 minutes."); return; }
         AppTimeLimitSetRequest r{};
-        put(r.app_name_, app->text());
+        if (!fits(r.app_name_, app->text())) return;
         r.limit_minutes_ = static_cast<uint32_t>(m);
         call("AppTimeLimit", AppTimeLimitOpcode::SetLimit, r);
         app->setText(fbx::xkit::tr(""));
@@ -574,7 +567,7 @@ std::vector<Section> Advanced::privacy() {
     password->setPasswordMode(true);
     auto open = button("Unlock", [this, password] {
         KeychainUnlockRequest r{};
-        put(r.master_password_, password->text());
+        if (!fits(r.master_password_, password->text())) return;
         password->setText(fbx::xkit::tr(""));
         call("Keychain", KeychainOpcode::Unlock, r, [this](const XBusMessage& m) {
             const auto a = as<KeychainStatusResponse>(m);
@@ -602,7 +595,7 @@ std::vector<Section> Advanced::privacy() {
             put(r.account_, str(p.entry_.account_));
             add(l, tile(str(p.entry_.account_), str(p.entry_.service_), button("Delete", asks("Delete this password?", "The app that saved it asks for it again.", "Delete", [this, r] {
                 call("Keychain", KeychainOpcode::Delete, r, [this](const XBusMessage&) { reload("keychain"); });
-            }), "Delete the password of " + str(p.entry_.account_))));
+            }), fbx::xkit::trf("Delete the password of {0}", {str(p.entry_.account_)}))));
         }, 200);
     }, false);
     auto codes = listed("codes", "One-time codes", "The six numbers some sites ask for besides a password", "None are set up.", [this] {
@@ -617,7 +610,7 @@ std::vector<Section> Advanced::privacy() {
                     code->setText(c.code_[0] ? std::format("{}  ({} s)", str(c.code_), c.seconds_remaining_) : fbx::xkit::tr("It has none"));
                     XApplication::requestFrame();
                 });
-            }, "Show the code for " + str(p.issuer_))})));
+            }, fbx::xkit::trf("Show the code for {0}", {str(p.issuer_)}))})));
         });
     });
     auto keys = listed("securitykeys", "Security keys", "Small keys that plug in and stand for you on websites", "None is plugged in.", [this] {
@@ -640,13 +633,13 @@ std::vector<Section> Advanced::system() {
     });
     auto usb = listed("usb", "USB devices", "What's plugged in", "None.", [this] {
         pages<UsbDeviceDetailPage>("usb", "UsbDevice", UsbDeviceOpcode::ListDevices, [](const UsbDeviceDetailPage& p, List& l) {
-            if (p.valid_) add(l, tile(p.product_[0] ? str(p.product_) : std::format("Device {:04x}:{:04x}", p.vendor_id_, p.product_id_), str(p.manufacturer_)));
+            if (p.valid_) add(l, tile(p.product_[0] ? str(p.product_) : fbx::xkit::trf("Device {0}", {std::format("{:04x}:{:04x}", p.vendor_id_, p.product_id_)}), str(p.manufacturer_)));
         });
     });
     auto inputs = listed("inputs", "Keyboards, mice and touchpads", "As the system sees them", "None.", [this] {
         pages<InputDevicePage>("inputs", "InputDevice", InputDeviceOpcode::ListDevices, [](const InputDevicePage& p, List& l) {
             constexpr const char* kKind[] = {"Keyboard", "Pointer", "Touch", "Tablet"};
-            if (p.valid_) add(l, tile(str(p.name_), joined({kKind[std::min(p.type_, 3u)], str(p.vendor_)})));
+            if (p.valid_) add(l, tile(str(p.name_), joined({fbx::xkit::tr(kKind[std::min(p.type_, 3u)]), str(p.vendor_)})));
         });
     });
     auto pads = listed("gamepads", "Game controllers", "With a cable or Bluetooth", "None is connected.", [this] {
@@ -682,7 +675,7 @@ std::vector<Section> Advanced::remote() {
     auto set = button("Set", [password] {
         if (password->text().empty()) return;
         RemoteDesktopPasswordRequest r{};
-        put(r.password_, password->text());
+        if (!fits(r.password_, password->text())) return;
         password->setText(fbx::xkit::tr(""));
         call("RemoteDesktop", RemoteDesktopOpcode::SetPassword, r, [](const XBusMessage&) { call("RemoteDesktop", RemoteDesktopOpcode::GetStatus); });
         ::explicit_bzero(&r, sizeof(r));
@@ -854,7 +847,10 @@ void Advanced::heard(const XBusMessage& m) {
         folder_asked_ = 0;
         if (r.cancelled_) return;
         const std::string path = str(r.path_);
-        rotate_folder_ = path.substr(0, path.rfind('/'));
+        const std::string folder = path.substr(0, path.rfind('/'));
+        fbx::shared::ConfigValue kept{};                     // (how it's kept: sendRotation)
+        if (!fits(kept.value_, std::format("1|{}|{}", kEvery[std::size(kEvery) - 1], folder))) return;
+        rotate_folder_ = folder;
         rotate_->setValue(!rotate_folder_.empty());
         sendRotation();
     }

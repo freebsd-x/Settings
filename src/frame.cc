@@ -225,6 +225,7 @@ void Frame::arrange() {
 }
 
 void Frame::frame() {
+    if (each_frame) each_frame();
     int w = 0, h = 0;
     XApplication::windowSize(w, h);
     if (const bool narrow = w > 0 && static_cast<float>(w) < kNarrow * textScale(); narrow != narrow_) {
