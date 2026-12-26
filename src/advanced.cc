@@ -554,16 +554,17 @@ std::vector<Section> Advanced::apps() {
         });
     });
     update_says_ = text("", textSize(TextRole::Body));
-    install_ = button("Install", asks("Install the new version?", "The desktop goes on as it is. The new version starts when the desktop is restarted.", "Install", [] { call("PkgUpdates", PkgOpcode::InstallDesktop); }));
+    install_ = button("Install", asks("Install the new version?", "The desktop goes on as it is. The new version starts when the desktop or the computer is restarted.", "Install", [] { call("PkgUpdates", PkgOpcode::InstallDesktop); }));
     install_->setVisibility(false);
     auto desktop = std::make_shared<ListTileWidget>();
     desktop->setTitle(text("FreeBSD-X", textSize(TextRole::Subtitle))).setSubtitle(update_says_).setTrailing(line({install_, button("Check Now", [] { call("PkgUpdates", PkgOpcode::CheckNow); })}));
+    look_daily_ = std::make_shared<SwitchWidget>(true, [](bool on) { config("shell.updates", on ? "1" : "0"); });
     auto packages = listed("packages", "Newer versions of other software", "They're installed with pkg upgrade, in the Terminal", "Everything is the newest there is.", [this] {
         entries<PkgUpdatePage>("packages", "PkgUpdates", PkgOpcode::ListUpdates, [](const PkgUpdateEntry& e, List& l) { add(l, tile(str(e.name_), str(e.old_ver_) + "  " ICON_ARROW_RIGHT "  " + str(e.new_ver_))); }, 100);
     });
     return {{"", {{"restore", tile("Open the apps from last time", "When the desktop starts", restore_)}}},
             {"Time", {{"screentime", time}, {"limits", lists_["limits"].rows}, {"", choice("A limit for an app", line({app, most, set}))}}},
-            {"Updates", {{"updates", desktop}, {"packages", packages}}}};
+            {"Updates", {{"updates", desktop}, {"lookdaily", tile("Look for updates every day", "Security updates for FreeBSD too. It tells you, and installs nothing by itself", look_daily_)}, {"packages", packages}}}};
 }
 
 std::vector<Section> Advanced::privacy() {
@@ -737,6 +738,7 @@ void Advanced::start(Frame& frame) {
     call("KeyboardBacklight", KeyboardBacklightOpcode::GetState, 0u, hear);
     call("XWayland", XWaylandOpcode::GetStatus, 0u, hear);
     call("OptStorage", OptStorageOpcode::GetState, 0u, hear);
+    configured("shell.updates", [this](const std::string& v) { look_daily_->setValue(v != "0"); });
     configured("shell.restore", [this](const std::string& v) { restore_->setValue(v == "1"); });
     configured("shell.rotate", [this](const std::string& v) {
         const size_t a = v.find('|'), b = a == v.npos ? a : v.find('|', a + 1);
@@ -808,10 +810,11 @@ void Advanced::heard(const XBusMessage& m) {
         const std::string now = str(s.installed_);
         install_->setVisibility(s.state_ == DesktopUpdate::Available);
         switch (s.state_) {
-            case DesktopUpdate::Available:  update_says_->setText(fbx::xkit::trf("{0} can be installed. This is {1}.", {str(s.available_), now})); break;
+            // (With a note: FreeBSD's own updates, or new drivers. It says what the version alone doesn't.)
+            case DesktopUpdate::Available:  update_says_->setText(s.available_[0] == 0 && s.note_[0] != 0 ? fbx::xkit::tr(str(s.note_)) : fbx::xkit::trf("{0} can be installed. This is {1}.", {str(s.available_), now})); break;
             case DesktopUpdate::Checking:   update_says_->setText(fbx::xkit::tr("Looking for a new version…")); break;
             case DesktopUpdate::Installing: update_says_->setText(fbx::xkit::trf("Installing {0}…", {str(s.available_)})); break;
-            case DesktopUpdate::Restart:    update_says_->setText(fbx::xkit::trf("{0} is installed. It starts when the desktop is restarted.", {now})); break;
+            case DesktopUpdate::Restart:    update_says_->setText(s.note_[0] != 0 ? fbx::xkit::tr(str(s.note_)) : fbx::xkit::trf("{0} is installed. It starts when the desktop is restarted.", {now})); break;
             case DesktopUpdate::Failed:     update_says_->setText(str(s.note_)); break;
             case DesktopUpdate::UpToDate:   update_says_->setText(joined({fbx::xkit::tr("The newest there is"), now})); break;
             default:                        update_says_->setText(now.empty() ? fbx::xkit::tr("Not looked for a new version yet") : now); break;

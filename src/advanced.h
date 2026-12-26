@@ -64,7 +64,7 @@ private:
     std::shared_ptr<TextWidget> remote_says_, x11_says_, clear_says_;
     bool remote_password_ = false;
 
-    std::shared_ptr<SwitchWidget> firewall_, adblock_, ntp_, ssh_, sounds_, gestures_, restore_, location_, rotate_;
+    std::shared_ptr<SwitchWidget> firewall_, adblock_, ntp_, ssh_, sounds_, gestures_, restore_, look_daily_, location_, rotate_;
     std::shared_ptr<TextWidget> firewall_says_, adblock_says_, ntp_says_, ssh_says_, health_says_, update_says_, keychain_says_, rotate_says_;
     std::shared_ptr<SegmentedControlWidget> proxy_, colours_, eq_;
     std::shared_ptr<TextInputWidget> proxy_host_, proxy_port_, proxy_not_, dns_, dns2_;
