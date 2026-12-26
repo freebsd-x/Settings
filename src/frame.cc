@@ -130,7 +130,9 @@ void Frame::go(size_t page, const std::string& row) {
     page_ = page;
     at_list_ = false;
     reveal_ = row;
+    below_ = -1;                                    // (not brought there yet)
     wait_ = 2;                                      // (laid out in the next frame, scrolled after)
+    held_ = std::chrono::steady_clock::now() + std::chrono::seconds(2);
     if (other) scroll_->scrollToTop();
     arrange();
     list();
@@ -231,9 +233,18 @@ void Frame::frame() {
         arrange();
         fill();
     }
-    if (wait_ > 0 && --wait_ == 0 && !reveal_.empty()) {
-        const std::string row = std::exchange(reveal_, {});
-        for (const auto& s : pages_[page_].sections) for (const auto& r : s.rows) if (r.id == row) (void)XApplication::scrollTo(r.widget);
+    if (wait_ > 0) --wait_;
+    if (!reveal_.empty() && wait_ == 0) {
+        // Less below than before: somebody scrolls down, and is left alone. More: a list has
+        // come in (the installed apps), and what was asked for would be pushed out of view.
+        const float below = scroll_->below();
+        const bool first = below_ < 0;
+        if (std::chrono::steady_clock::now() >= held_ && !first) reveal_.clear();
+        else if (!first && below < below_ - 1) reveal_.clear();
+        else if (first || below > below_ + 1) {
+            for (const auto& s : pages_[page_].sections) for (const auto& r : s.rows) if (r.id == reveal_) (void)XApplication::scrollTo(r.widget);
+            below_ = scroll_->below();
+        }
     }
     if (wait_ > 0) XApplication::requestFrame();
 }

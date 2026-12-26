@@ -3,6 +3,7 @@
 // beside them. A narrow window shows either the one or the other.
 #include "ui.h"
 #include "xkit/list_view.h"
+#include <chrono>
 #include <optional>
 #include <set>
 
@@ -36,6 +37,8 @@ private:
     std::vector<std::pair<std::string, size_t>> listed_;      // what the rows at the left open
     std::string reveal_;                            // to be brought in view
     int wait_ = 0;                                  // …once it has been laid out
+    std::chrono::steady_clock::time_point held_{};  // …and kept there till then: lists above it come in later
+    float below_ = 0;                               // how much of the page was below, at the last frame
     bool narrow_ = false, at_list_ = false;
 
     std::shared_ptr<FlexRow> root_;
