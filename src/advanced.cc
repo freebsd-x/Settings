@@ -110,6 +110,8 @@ void Advanced::reload(const std::string& id) {
 }
 
 void Advanced::add(List& l, const std::string& key, W row) {
+    // (The first may have no line over it: its row goes on as it is when it becomes the first.)
+    row->setKey("row");
     Widgets in;
     if (!l.coming.empty() || l.show) in.push_back(std::make_shared<DividerWidget>(0.5f));
     in.push_back(std::move(row));
@@ -263,18 +265,17 @@ Page Advanced::page() {
             const std::string name = e.comment_[0] ? str(e.comment_) : "A key without a name";
             SshKeyRemoveRequest r{};
             r.key_id_ = e.key_id_;
-            add(l, std::to_string(e.key_id_), tile(name, str(e.algo_), button("Remove", asks("Remove this key?", fbx::xkit::trf("Whoever has “{0}” can't log in with it any more.", {name}), "Remove",
+            add(l, std::to_string(e.key_id_) + name + str(e.algo_), tile(name, str(e.algo_), button("Remove", asks("Remove this key?", fbx::xkit::trf("Whoever has “{0}” can't log in with it any more.", {name}), "Remove",
                                                                   [r] { call("SshKeys", SshKeyOpcode::RemoveKey, r); }), fbx::xkit::trf("Remove {0}", {name}))));
         });
     });
-    auto env_name = field("Name", 160), env_value = field("Value", 260);
-    auto env_add = button("Set", [env_name, env_value] {
+    auto env_name = env_name_ = field("Name", 160), env_value = env_value_ = field("Value", 260);
+    auto env_add = button("Set", [this, env_name, env_value] {
         if (env_name->text().empty()) return;
         EnvSetRequest r{};
         if (!fits(r.key_, env_name->text()) || !fits(r.value_, env_value->text())) return;
+        env_sent_ = {env_name->text(), env_value->text()};    // (they stay in the fields until it's set: it may be refused)
         call("EnvVars", EnvVarOpcode::SetVar, r);
-        env_name->setText(fbx::xkit::tr(""));
-        env_value->setText(fbx::xkit::tr(""));
     }, "Set the variable");
     auto env = listed("env", "Environment variables", "What programs started from the desktop are given", "None.", [this] {
         entries<EnvVarPage>("env", "EnvVars", EnvVarOpcode::ListVars, [](const EnvVarEntry& e, List& l) {
@@ -911,7 +912,13 @@ void Advanced::heard(const XBusMessage& m) {
     else if (from == "Jails" && op(JailOpcode::JailsChanged)) reload("jails");
     else if (from == "CronJobs" && op(CronOpcode::JobChanged)) reload("cron");
     else if (from == "SshKeys" && op(SshKeyOpcode::KeysChanged)) reload("sshkeys");
-    else if (from == "EnvVars" && op(EnvVarOpcode::EnvChanged)) reload("env");
+    else if (from == "EnvVars" && op(EnvVarOpcode::EnvChanged)) {
+        if (const auto sent = std::exchange(env_sent_, {}); !sent.first.empty() && sent == std::pair{env_name_->text(), env_value_->text()}) {
+            env_name_->setText("");
+            env_value_->setText("");
+        }
+        reload("env");
+    }
     else if (from == "CrashReporter" && op(CrashOpcode::ReportAdded)) reload("crashes");
     else if (from == "Security" && op(SecurityOpcode::EventAdded)) reload("logins");
     else if (from == "Sessions" && op(SessionOpcode::SessionChanged)) reload("sessions");

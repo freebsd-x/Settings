@@ -92,6 +92,8 @@ private:
     fbx::shared::RemoteLoginState login_now_{};
     fbx::shared::ProxyConfig proxy_now_{};
     fbx::shared::DnsResolverConfig dns_now_{};
+    std::shared_ptr<TextInputWidget> env_name_, env_value_;
+    std::pair<std::string, std::string> env_sent_;            // the variable being set
     std::vector<std::string> proxy_given_, dns_given_;        // what their fields were given last
     int proxy_given_on_ = 0;
     fbx::shared::GestureConfig gestures_now_{};
