@@ -6,6 +6,7 @@
 #include "part.h"
 #include "shared/protocol.h"
 #include <map>
+#include <vector>
 
 namespace settings {
 
@@ -31,21 +32,26 @@ public:
     void heard(const XBusMessage& m);
 
 private:
-    // Rows that are asked for. `most`: answers, so a list without an end has one.
+    // Rows that are asked for: those shown stay until all the new ones are here, and one that
+    // is in both goes on as it is, with the keyboard. `most`: answers, so a list without an
+    // end has one.
     struct List {
-        std::shared_ptr<FlexColumn> rows = std::make_shared<FlexColumn>();
+        std::shared_ptr<Part> rows;
+        std::vector<W> now, coming;                           // shown; what has come of the next
+        std::map<std::string, int> keys;                      // of those coming: none twice
         std::shared_ptr<ButtonWidget> show;                   // (none: it's always open)
         std::function<void()> load;
         std::string none;
         uint32_t asked = 0;                                   // an answer to an older question is dropped
-        uint32_t shown = 0;
         bool open = false;
     };
     List& list(const std::string& id, std::string none, std::function<void()> load, bool open);
     // A title and Show, and the rows under it.
     [[nodiscard]] W listed(const std::string& id, const std::string& title, const std::string& what, std::string none, std::function<void()> load);
     void reload(const std::string& id);                       // if it's open
-    static void add(List& l, W row);
+    // `key`: what it's known by when the list is told again, never shown: its number or name.
+    static void add(List& l, const std::string& key, W row);
+    static void clear(List& l);                               // none, and what's asked for isn't waited for
     template <typename P, typename Op, typename Each>
     void pages(const std::string& id, const char* service, Op op, Each each, uint32_t most = 60, uint32_t page = 0);
     template <typename P, typename Op, typename Each>
