@@ -122,6 +122,18 @@ void Advanced::add(List& l, const std::string& key, W row) {
     l.coming.push_back(std::move(one));
 }
 
+void Advanced::sent(const std::string& service, Fields fields) {
+    auto& now = sent_[service];
+    now.clear();
+    for (auto& f : fields) now.emplace_back(f, f->text());
+}
+
+void Advanced::taken(const std::string& service) {
+    const auto now = std::exchange(sent_[service], {});
+    for (const auto& [f, what] : now) if (f->text() != what) return;
+    for (const auto& [f, what] : now) f->setText("");
+}
+
 void Advanced::clear(List& l) {
     ++l.asked;
     l.now.clear();
@@ -193,14 +205,14 @@ Page Advanced::page() {
         WakeOnLanTarget t{};
         if (!fits(t.name_, wol_name->text())) return;
         put(t.mac_, wol_mac->text());
+        sent("WakeOnLan", {wol_name, wol_mac});
         call("WakeOnLan", WakeOnLanOpcode::AddTarget, t, [this](const XBusMessage&) { reload("wake"); });
-        wol_name->setText(fbx::xkit::tr(""));
-        wol_mac->setText(fbx::xkit::tr(""));
     }, "Add a computer to wake");
     list("wake", "None yet. A computer that's asleep can be woken over the network, if it's set to.", [this] {
         pages<WakeOnLanPage>("wake", "WakeOnLan", WakeOnLanOpcode::ListTargets, [this](const WakeOnLanPage& p, List& l) {
             if (!p.valid_) return;
             const std::string name = str(p.name_), mac = str(p.mac_);
+            if (const auto& new_one = sent_["WakeOnLan"]; !new_one.empty() && new_one[0].second == name && new_one[1].second == mac) taken("WakeOnLan");
             add(l, name, tile(name, mac, line({button("Wake", [mac] { WakeOnLanRequest r{}; put(r.mac_, mac); call("WakeOnLan", WakeOnLanOpcode::Send, r); }, fbx::xkit::trf("Wake {0}", {name})),
                                          button(ICON_CLOSE, [this, name] { WakeOnLanRemoveRequest r{}; put(r.name_, name);
                                              call("WakeOnLan", WakeOnLanOpcode::RemoveTarget, r, [this](const XBusMessage&) { reload("wake"); }); }, fbx::xkit::trf("Remove {0}", {name}))})));
@@ -269,12 +281,12 @@ Page Advanced::page() {
                                                                   [r] { call("SshKeys", SshKeyOpcode::RemoveKey, r); }), fbx::xkit::trf("Remove {0}", {name}))));
         });
     });
-    auto env_name = env_name_ = field("Name", 160), env_value = env_value_ = field("Value", 260);
+    auto env_name = field("Name", 160), env_value = field("Value", 260);
     auto env_add = button("Set", [this, env_name, env_value] {
         if (env_name->text().empty()) return;
         EnvSetRequest r{};
         if (!fits(r.key_, env_name->text()) || !fits(r.value_, env_value->text())) return;
-        env_sent_ = {env_name->text(), env_value->text()};    // (they stay in the fields until it's set: it may be refused)
+        sent("EnvVars", {env_name, env_value});
         call("EnvVars", EnvVarOpcode::SetVar, r);
     }, "Set the variable");
     auto env = listed("env", "Environment variables", "What programs started from the desktop are given", "None.", [this] {
@@ -563,13 +575,12 @@ Section Advanced::gestures() {
 
 Section Advanced::replacements() {
     auto from = field("Typed, as “omw”", 150), to = field("Becomes, as “on my way”", 260);
-    auto put_in = button("Add", [from, to] {
+    auto put_in = button("Add", [this, from, to] {
         if (from->text().empty() || to->text().empty()) return;
         TextReplacementAddRequest r{};
         if (!fits(r.shortcut_, from->text()) || !fits(r.phrase_, to->text())) return;
+        sent("TextReplacement", {from, to});
         call("TextReplacement", TextReplacementOpcode::AddShortcut, r);
-        from->setText(fbx::xkit::tr(""));
-        to->setText(fbx::xkit::tr(""));
     }, "Add a text to replace");
     list("replace", "None yet.", [this] {
         pages<TextReplacementPage>("replace", "TextReplacement", TextReplacementOpcode::ListShortcuts, [](const TextReplacementPage& p, List& l) {
@@ -585,15 +596,14 @@ Section Advanced::replacements() {
 std::vector<Section> Advanced::apps() {
     restore_ = std::make_shared<SwitchWidget>(false, [](bool on) { config("shell.restore", on ? "1" : "0"); });
     auto app = field("App, as Browser", 180), most = field("Minutes a day", 120);
-    auto set = button("Set", [app, most] {
+    auto set = button("Set", [this, app, most] {
         const int m = std::atoi(most->text().c_str());
         if (app->text().empty() || m < 1 || m > 1440) { Dialog::alert("No limit is set", "It needs the name of an app, and 1 to 1440 minutes."); return; }
         AppTimeLimitSetRequest r{};
         if (!fits(r.app_name_, app->text())) return;
         r.limit_minutes_ = static_cast<uint32_t>(m);
+        sent("AppTimeLimit", {app, most});
         call("AppTimeLimit", AppTimeLimitOpcode::SetLimit, r);
-        app->setText(fbx::xkit::tr(""));
-        most->setText(fbx::xkit::tr(""));
     }, "Set a time limit");
     list("limits", "No app has a limit.", [this] {
         pages<AppTimeLimitPage>("limits", "AppTimeLimit", AppTimeLimitOpcode::ListLimits, [](const AppTimeLimitPage& p, List& l) {
@@ -913,10 +923,7 @@ void Advanced::heard(const XBusMessage& m) {
     else if (from == "CronJobs" && op(CronOpcode::JobChanged)) reload("cron");
     else if (from == "SshKeys" && op(SshKeyOpcode::KeysChanged)) reload("sshkeys");
     else if (from == "EnvVars" && op(EnvVarOpcode::EnvChanged)) {
-        if (const auto sent = std::exchange(env_sent_, {}); !sent.first.empty() && sent == std::pair{env_name_->text(), env_value_->text()}) {
-            env_name_->setText("");
-            env_value_->setText("");
-        }
+        taken("EnvVars");
         reload("env");
     }
     else if (from == "CrashReporter" && op(CrashOpcode::ReportAdded)) reload("crashes");
@@ -925,8 +932,8 @@ void Advanced::heard(const XBusMessage& m) {
     else if (from == "SavedWifi" && op(SavedWifiOpcode::SavedListChanged)) reload("savedwifi");
     else if (from == "NetworkShare" && op(NetworkShareMountOpcode::ShareChanged)) reload("shares");
     else if (from == "FileSync" && op(FileSyncOpcode::JobsChanged)) reload("sync");
-    else if (from == "TextReplacement" && op(TextReplacementOpcode::ShortcutsChanged)) reload("replace");
-    else if (from == "AppTimeLimit" && op(AppTimeLimitOpcode::LimitsChanged)) { reload("limits"); reload("screentime"); }
+    else if (from == "TextReplacement" && op(TextReplacementOpcode::ShortcutsChanged)) { taken("TextReplacement"); reload("replace"); }
+    else if (from == "AppTimeLimit" && op(AppTimeLimitOpcode::LimitsChanged)) { taken("AppTimeLimit"); reload("limits"); reload("screentime"); }
     else if (from == "Backup" && op(BackupOpcode::JobStateChanged)) reload("backups");
     else if (from == "UsbDevice" && op(UsbDeviceOpcode::DeviceChanged)) reload("usb");
     else if (from == "InputDevice" && op(InputDeviceOpcode::DeviceChanged)) reload("inputs");

@@ -92,8 +92,11 @@ private:
     fbx::shared::RemoteLoginState login_now_{};
     fbx::shared::ProxyConfig proxy_now_{};
     fbx::shared::DnsResolverConfig dns_now_{};
-    std::shared_ptr<TextInputWidget> env_name_, env_value_;
-    std::pair<std::string, std::string> env_sent_;            // the variable being set
+    // What was typed and sent, by its service: it stays in its fields until it's taken, as it may be refused.
+    using Fields = std::vector<std::shared_ptr<TextInputWidget>>;
+    void sent(const std::string& service, Fields fields);
+    void taken(const std::string& service);                   // the fields are emptied, unless something else is typed there by now
+    std::map<std::string, std::vector<std::pair<std::shared_ptr<TextInputWidget>, std::string>>> sent_;
     std::vector<std::string> proxy_given_, dns_given_;        // what their fields were given last
     int proxy_given_on_ = 0;
     fbx::shared::GestureConfig gestures_now_{};
