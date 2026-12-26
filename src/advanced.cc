@@ -144,23 +144,12 @@ Page Advanced::page() {
         if (!fits(c.primary_, dns_->text()) || !fits(c.secondary_, dns2_->text())) return;
         call("DnsConfig", DnsConfigOpcode::SetConfig, c);
     }, "Save the name servers");
-    adblock_says_ = text("", textSize(TextRole::Body));
-    adblock_ = std::make_shared<SwitchWidget>(false, [](bool on) { call("AdBlock", AdBlockOpcode::SetEnabled, AdBlockEnableRequest{on ? 1u : 0u, {}}); });
-    adblock_->setAccessibilityLabel(fbx::xkit::tr("Block advertising"));
-    ntp_says_ = text("", textSize(TextRole::Body));
-    ntp_ = std::make_shared<SwitchWidget>(false, [](bool on) { call("NTP", NtpOpcode::SetEnabled, NtpRequest{on ? 1u : 0u, {}}); });
-    ntp_->setAccessibilityLabel(fbx::xkit::tr("Set the clock from the internet"));
-    ssh_says_ = text("", textSize(TextRole::Body));
-    ssh_ = std::make_shared<SwitchWidget>(false, [this](bool on) {
-        const auto go = [](bool v) { call("RemoteLogin", RemoteLoginOpcode::SetEnabled, RemoteLoginRequest{v ? 1u : 0u, {}}); };
-        if (!on) return go(false);
-        ssh_->setValue(false);                                // (until the desktop says so)
-        Dialog::confirm("Turn on remote login?", "Anyone who can reach this computer and knows a password or has a key can then log in, with ssh.", "Turn On", [go] { go(true); });
-    });
-    ssh_->setAccessibilityLabel(fbx::xkit::tr("Remote login"));
-    firewall_says_ = text("", textSize(TextRole::Body));
-    firewall_ = std::make_shared<SwitchWidget>(false, [](bool on) { call("Firewall", FirewallOpcode::SetEnabled, FirewallEnableRequest{on ? 1u : 0u, {}}); });
-    firewall_->setAccessibilityLabel(fbx::xkit::tr("Firewall"));
+    const auto part = [this](W (Advanced::*what)()) { return std::make_shared<Part>([this, what] { return (this->*what)(); }); };
+    firewall_row_ = part(&Advanced::firewall);
+    adblock_row_ = part(&Advanced::adblock);
+    ntp_row_ = part(&Advanced::clock);
+    login_row_ = part(&Advanced::login);
+    x11_row_ = part(&Advanced::x11);
     auto block = button("Block", asks("Block everything coming in?", "Nothing on the network can then connect to this computer, remote login included. Turning the firewall off or on again undoes it.",
                                       "Block", [] { call("Firewall", FirewallOpcode::BlockAllInbound); }), "Block everything coming in");
     auto wol_name = field("Its name", 150), wol_mac = field("Its address, as 00:11:22:33:44:55", 270);
@@ -311,28 +300,77 @@ Page Advanced::page() {
         });
     });
 
-    x11_says_ = text("", textSize(TextRole::Body));
-    x11_ = std::make_shared<SwitchWidget>(false, [](bool on) { call("XWayland", on ? XWaylandOpcode::Enable : XWaylandOpcode::Disable); });
-    x11_->setAccessibilityLabel(fbx::xkit::tr("Older programs (X11)"));
-    const auto says = [](const char* title, std::shared_ptr<TextWidget> what, W right) {
-        auto t = std::make_shared<ListTileWidget>();
-        t->setTitle(text(title, textSize(TextRole::Subtitle))).setSubtitle(std::move(what)).setTrailing(std::move(right));
-        return t;
-    };
     return {"advanced", ICON_SLIDERS, "Advanced", {
         {"", {{"", tile("For people who know what these do", "A wrong setting here can cut off the network, or stop something you need.")}}},
-        {"Network", {{"firewall", says("Firewall", firewall_says_, firewall_)},
+        {"Network", {{"firewall", firewall_row_},
                      {"", tile("Block everything coming in", "In an emergency, or on a network you don't trust", block)},
                      {"dns", choice("Name servers (DNS)", column({text("They find the address for a name such as freebsd.org", textSize(TextRole::Body)), line({dns_, dns2_, dns_save})}))},
-                     {"adblock", says("Block advertising", adblock_says_, line({button("Update List", [] { call("AdBlock", AdBlockOpcode::UpdateList); }), adblock_}))},
+                     {"adblock", adblock_row_},
                      {"proxy", choice("Proxy", column({text("For apps started after this. Not every app uses it.", textSize(TextRole::Body)), proxy_, line({proxy_host_, proxy_port_}), line({proxy_not_, proxy_save})}))},
-                     {"ntp", says("Set the clock from the internet", ntp_says_, ntp_)},
-                     {"ssh", says("Remote login", ssh_says_, ssh_)},
+                     {"ntp", ntp_row_},
+                     {"ssh", login_row_},
                      {"wake", choice("Wake another computer", column({lists_["wake"].rows, line({wol_name, wol_mac, wol_add})}))}}},
-        {"The System", {{"x11", says("Older programs (X11)", x11_says_, x11_)}, {"services", services}, {"boots", boots}, {"modules", modules}, {"jails", jails}, {"cron", cron}, {"sshkeys", keys},
+        {"The System", {{"x11", x11_row_}, {"services", services}, {"boots", boots}, {"modules", modules}, {"jails", jails}, {"cron", cron}, {"sshkeys", keys},
                         {"env", env}, {"", choice("Set a variable", line({env_name, env_value, env_add}))}}},
         {"Looking for Problems", {{"log", log}, {"crashes", crashes}, {"logins", logins}, {"sessions", sessions}, {"drives", drives}, {"heat", heat}, {"connections", connections}}},
     }};
+}
+
+// Its switches. Each says what's known (…_now_): a press changes that at once, and the desktop
+// tells how it is after every change, made or refused.
+
+W Advanced::firewall() {
+    const auto& s = firewall_now_;
+    return tile("Firewall", s.block_all_ ? "On: nothing coming in is let through" : s.enabled_ ? "On, with the rules in /etc/pf.conf" : "Off",
+                std::make_shared<SwitchWidget>(s.enabled_ != 0, [this](bool on) {
+        firewall_now_.enabled_ = on;
+        firewall_now_.block_all_ = 0;                         // (either way that's undone)
+        firewall_row_->rebuild();
+        call("Firewall", FirewallOpcode::SetEnabled, FirewallEnableRequest{on ? 1u : 0u, {}});
+    }));
+}
+
+W Advanced::adblock() {
+    const auto& s = adblock_now_;
+    auto on = std::make_shared<SwitchWidget>(s.enabled_ != 0, [this](bool v) {
+        adblock_now_.enabled_ = v;
+        adblock_row_->rebuild();
+        call("AdBlock", AdBlockOpcode::SetEnabled, AdBlockEnableRequest{v ? 1u : 0u, {}});
+    });
+    on->setAccessibilityLabel(fbx::xkit::tr("Block advertising"));
+    return tile("Block advertising", s.updating_ ? "Getting the list…" : s.domain_count_ ? trFormat("{} places on the list, from {}", s.domain_count_, str(s.list_updated_)) : "It needs a list first: Update List gets one",
+                line({button("Update List", [] { call("AdBlock", AdBlockOpcode::UpdateList); }), on}));
+}
+
+W Advanced::clock() {
+    const auto& s = ntp_now_;
+    return tile("Set the clock from the internet", !s.enabled_ ? "Off: the clock may go wrong by and by" : joined({fbx::xkit::tr(s.synced_ ? "The clock is right" : "Asking…"), str(s.server_)}),
+                std::make_shared<SwitchWidget>(s.enabled_ != 0, [this](bool on) {
+        ntp_now_.enabled_ = on;
+        ntp_now_.synced_ = 0;
+        ntp_row_->rebuild();
+        call("NTP", NtpOpcode::SetEnabled, NtpRequest{on ? 1u : 0u, {}});
+    }));
+}
+
+W Advanced::login() {
+    const auto& s = login_now_;
+    return tile("Remote login", !s.enabled_ ? "Off: nobody can log in from another computer" : trFormat("On, at port {}. Logged in from elsewhere: {}", s.port_, s.sessions_),
+                std::make_shared<SwitchWidget>(s.enabled_ != 0, [this](bool on) {
+        const auto go = [](bool v) { call("RemoteLogin", RemoteLoginOpcode::SetEnabled, RemoteLoginRequest{v ? 1u : 0u, {}}); };
+        login_row_->rebuild();                                // (on only once the desktop says so)
+        if (!on) return go(false);
+        Dialog::confirm("Turn on remote login?", "Anyone who can reach this computer and knows a password or has a key can then log in, with ssh.", "Turn On", [go] { go(true); });
+    }));
+}
+
+W Advanced::x11() {
+    const auto& s = x11_now_;
+    return tile("Older programs (X11)", s.running_ ? fbx::xkit::trf("They can run, on display {0}", {str(s.display_)}) : "Off: older programs that need X11 can't start",
+                std::make_shared<SwitchWidget>(s.running_ != 0, [this](bool on) {
+        x11_row_->rebuild();
+        call("XWayland", on ? XWaylandOpcode::Enable : XWaylandOpcode::Disable);
+    }));
 }
 
 // ── On the other pages ──────────────────────────────────────────────────────────
@@ -750,17 +788,15 @@ void Advanced::heard(const XBusMessage& m) {
     const std::string from = str(m.service_name_).substr(std::min<size_t>(13, str(m.service_name_).size()));
     const auto op = [&m](auto o) { return m.opcode_ == static_cast<uint32_t>(o); };
     if (from == "Firewall") {
-        const auto s = as<FirewallStatus>(m);
-        firewall_->setValue(s.enabled_ != 0);
-        firewall_says_->setText(s.block_all_ ? fbx::xkit::tr("On: nothing coming in is let through") : s.enabled_ ? fbx::xkit::tr("On, with the rules in /etc/pf.conf") : fbx::xkit::tr("Off"));
+        firewall_now_ = as<FirewallStatus>(m);
+        firewall_row_->rebuild();
     } else if (from == "DnsConfig" && (op(DnsConfigOpcode::GetConfig) || op(DnsConfigOpcode::ConfigChanged))) {
         dns_now_ = as<DnsResolverConfig>(m);
         dns_->setText(str(dns_now_.primary_));
         dns2_->setText(str(dns_now_.secondary_));
     } else if (from == "AdBlock" && (op(AdBlockOpcode::GetStatus) || op(AdBlockOpcode::StatusChanged))) {
-        const auto s = as<AdBlockStatus>(m);
-        adblock_->setValue(s.enabled_ != 0);
-        adblock_says_->setText(s.updating_ ? fbx::xkit::tr("Getting the list…") : s.domain_count_ ? trFormat("{} places on the list, from {}", s.domain_count_, str(s.list_updated_)) : fbx::xkit::tr("It needs a list first: Update List gets one"));
+        adblock_now_ = as<AdBlockStatus>(m);
+        adblock_row_->rebuild();
     } else if (from == "Proxy") {
         proxy_now_ = as<ProxyConfig>(m);
         proxy_->setSelected(proxy_now_.mode_ == 2 ? 1 : 0);
@@ -768,13 +804,11 @@ void Advanced::heard(const XBusMessage& m) {
         proxy_port_->setText(proxy_now_.http_port_ ? std::to_string(proxy_now_.http_port_) : "");
         proxy_not_->setText(str(proxy_now_.no_proxy_));
     } else if (from == "NTP" && (op(NtpOpcode::GetState) || op(NtpOpcode::StateChanged))) {
-        const auto s = as<NtpState>(m);
-        ntp_->setValue(s.enabled_ != 0);
-        ntp_says_->setText(!s.enabled_ ? fbx::xkit::tr("Off: the clock may go wrong by and by") : joined({s.synced_ ? fbx::xkit::tr("The clock is right") : fbx::xkit::tr("Asking…"), str(s.server_)}));
+        ntp_now_ = as<NtpState>(m);
+        ntp_row_->rebuild();
     } else if (from == "RemoteLogin" && (op(RemoteLoginOpcode::GetState) || op(RemoteLoginOpcode::StateChanged))) {
-        const auto s = as<RemoteLoginState>(m);
-        ssh_->setValue(s.enabled_ != 0);
-        ssh_says_->setText(!s.enabled_ ? "Off: nobody can log in from another computer" : trFormat("On, at port {}. Logged in from elsewhere: {}", s.port_, s.sessions_));
+        login_now_ = as<RemoteLoginState>(m);
+        login_row_->rebuild();
     } else if (from == "ColorProfile") colours_->setSelected(static_cast<int>(std::min(as<ColorProfileState>(m).profile_, 2u)));
     else if (from == "AudioEq" && (op(AudioEqOpcode::GetEq) || op(AudioEqOpcode::EqChanged))) {
         const auto c = as<AudioEqConfig>(m);
@@ -833,9 +867,8 @@ void Advanced::heard(const XBusMessage& m) {
         key_light_much_->setValue(static_cast<float>(std::min(s.brightness_, 100u)));
         if (frame_) for (const char* r : {"keylight", "keylightmuch"}) frame_->hide(r, !s.available_);
     } else if (from == "XWayland" && (op(XWaylandOpcode::GetStatus) || op(XWaylandOpcode::StatusChanged))) {
-        const auto s = as<XWaylandStatus>(m);
-        x11_->setValue(s.running_ != 0);
-        x11_says_->setText(s.running_ ? fbx::xkit::trf("They can run, on display {0}", {str(s.display_)}) : fbx::xkit::tr("Off: older programs that need X11 can't start"));
+        x11_now_ = as<XWaylandStatus>(m);
+        x11_row_->rebuild();
     } else if (from == "OptStorage" && (op(OptStorageOpcode::GetState) || op(OptStorageOpcode::StateChanged))) {
         const auto s = as<OptStorageState>(m);
         clear_->setValue(s.enabled_ != 0);

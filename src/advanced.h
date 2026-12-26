@@ -3,6 +3,7 @@
 // on the pages it belongs to, the rest on the Advanced page. What's shown is what the desktop
 // says, never what was pressed; what can't be taken back asks first.
 #include "frame.h"
+#include "part.h"
 #include "shared/protocol.h"
 #include <map>
 
@@ -50,6 +51,13 @@ private:
     template <typename P, typename Op, typename Each>
     void entries(const std::string& id, const char* service, Op op, Each each, uint32_t most = 60);
 
+    // The Advanced page's switches.
+    [[nodiscard]] W firewall();
+    [[nodiscard]] W adblock();
+    [[nodiscard]] W clock();
+    [[nodiscard]] W login();
+    [[nodiscard]] W x11();
+
     void sendEq();
     void sendRotation();
     void askUpdates();
@@ -57,21 +65,27 @@ private:
     Frame* frame_ = nullptr;
     std::map<std::string, List> lists_;
 
-    std::shared_ptr<SwitchWidget> filter_, grey_, mono_, remote_, key_light_, x11_, clear_;
+    std::shared_ptr<SwitchWidget> filter_, grey_, mono_, remote_, key_light_, clear_;
     std::shared_ptr<SegmentedControlWidget> filter_kind_;
     std::shared_ptr<SliderWidget> filter_much_, balance_, key_light_much_;
     std::shared_ptr<StepperWidget> clear_under_;
-    std::shared_ptr<TextWidget> remote_says_, x11_says_, clear_says_;
+    std::shared_ptr<TextWidget> remote_says_, clear_says_;
     bool remote_password_ = false;
 
-    std::shared_ptr<SwitchWidget> firewall_, adblock_, ntp_, ssh_, sounds_, gestures_, restore_, look_daily_, location_, rotate_;
-    std::shared_ptr<TextWidget> firewall_says_, adblock_says_, ntp_says_, ssh_says_, health_says_, update_says_, keychain_says_, rotate_says_;
+    std::shared_ptr<SwitchWidget> sounds_, gestures_, restore_, look_daily_, location_, rotate_;
+    std::shared_ptr<TextWidget> health_says_, update_says_, keychain_says_, rotate_says_;
     std::shared_ptr<SegmentedControlWidget> proxy_, colours_, eq_;
     std::shared_ptr<TextInputWidget> proxy_host_, proxy_port_, proxy_not_, dns_, dns2_;
     std::shared_ptr<SliderWidget> bands_[5], sounds_loud_;
     std::shared_ptr<DropdownWidget> rotate_every_;
     std::shared_ptr<StepperWidget> three_, four_, pinch_;
     std::shared_ptr<ButtonWidget> install_;
+    std::shared_ptr<Part> firewall_row_, adblock_row_, ntp_row_, login_row_, x11_row_;
+    fbx::shared::FirewallStatus firewall_now_{};
+    fbx::shared::AdBlockStatus adblock_now_{};
+    fbx::shared::NtpState ntp_now_{};
+    fbx::shared::RemoteLoginState login_now_{};
+    fbx::shared::XWaylandStatus x11_now_{};
     fbx::shared::ProxyConfig proxy_now_{};
     fbx::shared::DnsResolverConfig dns_now_{};
     fbx::shared::GestureConfig gestures_now_{};
