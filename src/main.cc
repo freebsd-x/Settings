@@ -11,6 +11,7 @@
 #include "notices.h"
 #include "part.h"
 #include "installed.h"
+#include "licences.h"
 #include "shared/protocol.h"
 #include <sys/utsname.h>
 #include <algorithm>
@@ -1114,6 +1115,7 @@ int main(int argc, char** argv) {
     static settings::Advanced advanced;
     static settings::Accounts accounts;
     static settings::Multitasking multitasking;
+    static settings::Licences licences;
     static settings::Notices notices;
     static settings::Sound sound;
     const auto and_then = [](std::vector<settings::Section> a, std::vector<settings::Section> b) {
@@ -1145,7 +1147,7 @@ int main(int argc, char** argv) {
         {"storage", ICON_DRIVE, "Storage", {moved.storage(), {"USB Sticks and Cards", {{"sticks", tile_sticks}}}, advanced.clearing()}},
         {"accessibility", ICON_ACCESSIBILITY, "Accessibility", and_then({{"", accessibility}}, advanced.seeing())},
         {"remote", ICON_REMOTE, "Remote Desktop", advanced.remote()},
-        {"system", ICON_INFO, "System", and_then({{"", {{"", tile_about}, {"welcome", tile_welcome}, {"seats", tile_seats_info}}}}, advanced.system())},
+        {"system", ICON_INFO, "System", and_then({{"", {{"", tile_about}, {"welcome", tile_welcome}, {"seats", tile_seats_info}}}}, and_then(advanced.system(), {licences.section()}))},
         advanced.page(),
     });
     g_battery_now = [battery_label](const PowerState& ps) {
