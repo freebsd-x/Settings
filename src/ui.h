@@ -1,5 +1,7 @@
 #pragma once
 // What every page of Settings is made of.
+#include "shared/protocol/system.h"
+#include "xkit/application.h"
 #include "xkit/theme.h"
 #include "xkit/translator.h"
 #include "xkit/widget.h"
@@ -96,5 +98,22 @@ template <typename Op>
 bool is(const XBusMessage& m, const char* service, Op op) {
     return m.opcode_ == static_cast<uint32_t>(op) && str(m.service_name_) == std::string("com.freebsdx.") + service;
 }
+
+// A setting of the desktop's own, by its name (kept in its configuration).
+inline void config(const std::string& key, const std::string& value) {
+    fbx::shared::ConfigValue kv{};
+    put(kv.key_, key);
+    put(kv.value_, value);
+    call("Configuration", 0x02u, kv);
+}
+inline void configured(const std::string& key, std::function<void(const std::string&)> then) {
+    struct { char of[256]; } ask{};
+    put(ask.of, key);
+    call("Configuration", 0x01u, ask, [then = std::move(then)](const XBusMessage& m) {
+        then(std::string(reinterpret_cast<const char*>(m.payload_), ::strnlen(reinterpret_cast<const char*>(m.payload_), sizeof(m.payload_))));
+        XApplication::requestFrame();
+    });
+}
+inline std::string minutes(uint32_t m) { return m < 60 ? trFormat("{} min", m) : m % 60 ? trFormat("{} h {} min", m / 60, m % 60) : trFormat("{} h", m / 60); }
 
 }  // namespace settings

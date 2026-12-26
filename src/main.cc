@@ -8,6 +8,7 @@
 #include "multitasking.h"
 #include "sound.h"
 #include "moved.h"
+#include "notices.h"
 #include "installed.h"
 #include "shared/protocol.h"
 #include <sys/utsname.h>
@@ -1076,6 +1077,7 @@ int main(int argc, char** argv) {
     static settings::Advanced advanced;
     static settings::Accounts accounts;
     static settings::Multitasking multitasking;
+    static settings::Notices notices;
     static settings::Sound sound;
     const auto and_then = [](std::vector<settings::Section> a, std::vector<settings::Section> b) {
         a.insert(a.end(), b.begin(), b.end());
@@ -1093,7 +1095,7 @@ int main(int argc, char** argv) {
                                             {"Wallpaper", {{"wallpaper", tile_wallpaper}, {"", wallpaper_fit}, {"", wallpaper_btn_row}}}, advanced.rotation(), multitasking.taskbar()}},
         multitasking.page(),
         {"sound", ICON_VOLUME, "Sound", and_then({sound.section()}, advanced.sound())},
-        {"notifications", ICON_BELL, "Notifications", and_then(moved.notifications(), advanced.notifications())},
+        {"notifications", ICON_BELL, "Notifications", notices.sections()},
         {"power", ICON_BOLT, "Power", {{"", {{"battery", tile_battery}, {"sleep", tile_sleep}, {"sleepbattery", tile_sleep_battery}, {"lid", tile_lid}, {"leave", tile_power_btns}}},
                                   {"Speed", {{"profiles", tile_profile}, {"", tile_cpu_freq}}}, advanced.battery()}},
         {"lock", ICON_LOCK, "Lock Screen", {{"", {{"locktime", tile_lock_timeout}, {"screenoff", tile_screen_off}, {"screenoffbattery", tile_screen_off_battery}, {"lockbackground", tile_lock_bg}, {"", tile_lock_now}}}}},
@@ -1242,6 +1244,7 @@ int main(int argc, char** argv) {
             advanced.start(frame);
             accounts.start(frame);
             multitasking.start();
+            notices.start();
             sound.start();
             if (open.starts_with("ask:")) { if (g_ask_open) g_ask_open(open); }
             else frame.open(open);
@@ -1312,6 +1315,7 @@ int main(int argc, char** argv) {
                 installed.heard(bcast);
                 advanced.heard(bcast);
                 accounts.heard(bcast);
+                notices.heard(bcast);
                 sound.heard(bcast);
                 std::string svc(bcast.service_name_);
                 uint32_t op = bcast.opcode_;

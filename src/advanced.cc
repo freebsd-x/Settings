@@ -48,24 +48,6 @@ std::string joined(std::initializer_list<std::string> parts) {
     for (const auto& p : parts) if (!p.empty()) s += (s.empty() ? "" : "  ·  ") + p;
     return s;
 }
-std::string minutes(uint32_t m) { return m < 60 ? trFormat("{} min", m) : m % 60 ? trFormat("{} h {} min", m / 60, m % 60) : trFormat("{} h", m / 60); }
-std::vector<std::string> hours() {
-    std::vector<std::string> v;
-    for (int h = 0; h < 24; ++h) v.push_back(!XApplication::hour12() ? std::format("{:02}:00", h)
-                                              : fbx::xkit::korean() ? std::format("{} {}시", h < 12 ? "오전" : "오후", (h + 11) % 12 + 1)
-                                              : std::format("{} {}", (h + 11) % 12 + 1, h < 12 ? "AM" : "PM"));
-    return v;
-}
-// Commas part a list of names in one setting.
-std::vector<std::string> split(const std::string& s) {
-    std::vector<std::string> v;
-    for (size_t at = 0; at < s.size();) {
-        const size_t end = std::min(s.find(',', at), s.size());
-        if (end > at) v.push_back(s.substr(at, end - at));
-        at = end + 1;
-    }
-    return v;
-}
 constexpr int8_t kEq[4][5] = {{0, 0, 0, 0, 0}, {6, 3, 0, -1, -1}, {-2, -1, 3, 4, 2}, {4, 2, 0, 1, 3}};
 constexpr const char* kBands[] = {"Bass", "Low middle", "Middle", "High middle", "Treble"};
 constexpr int kEvery[] = {300, 900, 1800, 3600, 86400};
@@ -132,23 +114,6 @@ void Advanced::entries(const std::string& id, const char* service, Op op, Each e
     pages<P>(id, service, op, [each](const P& p, List& l) {
         for (uint32_t i = 0; i < std::min<uint32_t>(p.count_, std::size(p.entries_)); ++i) each(p.entries_[i], l);
     }, most);
-}
-
-void Advanced::config(const std::string& key, const std::string& value) {
-    ConfigValue kv{};
-    put(kv.key_, key);
-    put(kv.value_, value);
-    call("Configuration", 0x02u, kv);
-}
-void Advanced::configured(const std::string& key, std::function<void(const std::string&)> then) {
-    char k[256]{};
-    put(k, key);
-    struct Key { char of[256]; } ask{};
-    std::memcpy(ask.of, k, sizeof(k));
-    call("Configuration", 0x01u, ask, [then = std::move(then)](const XBusMessage& m) {
-        then(std::string(reinterpret_cast<const char*>(m.payload_), ::strnlen(reinterpret_cast<const char*>(m.payload_), sizeof(m.payload_))));
-        XApplication::requestFrame();
-    });
 }
 
 // ── The Advanced page ───────────────────────────────────────────────────────────
@@ -511,60 +476,6 @@ std::vector<Section> Advanced::sound() {
             {"The Desktop's Sounds", {{"systemsounds", tile("Play sounds", "For a notification, an alarm and the like", sounds_)}, {"", choice("How loud", sounds_loud_)}}}};
 }
 
-void Advanced::sendSchedule() {
-    if (!schedule_known_) return;
-    schedule_now_.enabled_ = schedule_->value();
-    schedule_now_.start_hour_ = static_cast<uint32_t>(std::max(0, from_->selected()));
-    schedule_now_.end_hour_ = static_cast<uint32_t>(std::max(0, until_->selected()));
-    schedule_now_.start_minute_ = schedule_now_.end_minute_ = 0;
-    schedule_now_.weekend_only_ = weekends_->value();
-    schedule_now_.allow_alarms_ = alarms_->value();
-    call("NotifSchedule", NotifScheduleOpcode::SetSchedule, schedule_now_);
-}
-
-std::vector<Section> Advanced::notifications() {
-    const auto send = [this] { sendSchedule(); };
-    schedule_ = std::make_shared<SwitchWidget>(false, [send](bool) { send(); });
-    weekends_ = std::make_shared<SwitchWidget>(false, [send](bool) { send(); });
-    alarms_ = std::make_shared<SwitchWidget>(true, [send](bool) { send(); });
-    from_ = std::make_shared<DropdownWidget>(hours(), 22, [send](int) { send(); });
-    until_ = std::make_shared<DropdownWidget>(hours(), 7, [send](int) { send(); });
-    from_->setAccessibilityLabel(fbx::xkit::tr("Quiet from"));
-    until_->setAccessibilityLabel(fbx::xkit::tr("Quiet until"));
-    focus_says_ = text("No notifications for a while, to get something done", textSize(TextRole::Body));
-    auto length = std::make_shared<DropdownWidget>(std::vector<std::string>{fbx::xkit::tr("25 minutes"), fbx::xkit::tr("50 minutes"), fbx::xkit::tr("90 minutes"), fbx::xkit::tr("Until I end it")}, 0, nullptr);
-    length->setAccessibilityLabel(fbx::xkit::tr("How long"));
-    focus_ = button("Start", [this, length] {
-        if (focusing_) { call("FocusMode", FocusModeOpcode::Stop); return; }
-        constexpr uint32_t kFor[] = {1500, 3000, 5400, 0};
-        FocusStartRequest r{};
-        r.duration_secs_ = kFor[std::clamp(length->selected(), 0, 3)];
-        call("FocusMode", FocusModeOpcode::Start, r);
-    }, "Start or end a time to focus");
-    auto focus = std::make_shared<ListTileWidget>();
-    focus->setTitle(text("Focus", textSize(TextRole::Subtitle))).setSubtitle(focus_says_).setTrailing(line({length, focus_}));
-    list("interrupt", "No app has sent any yet.", nullptr, true);      // (asked for in start())
-    list("sounds", "No app has sent any yet.", [this] {
-        pages<NotifSoundPage>("sounds", "NotifSound", NotifSoundOpcode::ListSounds, [](const NotifSoundPage& p, List& l) {
-            if (!p.valid_) return;
-            const std::string app = str(p.app_name_);
-            auto pick = std::make_shared<DropdownWidget>(std::vector<std::string>{fbx::xkit::tr("Normal"), fbx::xkit::tr("Chime"), fbx::xkit::tr("Ping"), fbx::xkit::tr("None")}, static_cast<int>(std::min(p.sound_id_, 3u)), [app](int i) {
-                NotifSoundRequest r{};
-                put(r.app_name_, app);
-                r.sound_id_ = static_cast<uint32_t>(std::max(0, i));
-                call("NotifSound", NotifSoundOpcode::SetSound, r);
-            });
-            pick->setAccessibilityLabel(fbx::xkit::trf("Sound of {0}", {app}));
-            add(l, tile(app, "", pick));
-        });
-    }, true);
-    return {{"Quiet Every Day", {{"quiethours", tile("Do Not Disturb at certain times", "", schedule_)}, {"", choice("From and until", line({from_, text("to"), until_}))},
-                                 {"", tile("On weekends only", "", weekends_)}, {"", tile("Alarms still sound", "", alarms_)}}},
-            {"Focus", {{"focus", focus}}},
-            {"These May Interrupt Do Not Disturb", {{"interrupt", lists_["interrupt"].rows}}},
-            {"Sounds", {{"notifsounds", lists_["sounds"].rows}}}};
-}
-
 Section Advanced::battery() {
     health_says_ = text("", textSize(TextRole::Body));
     auto t = std::make_shared<ListTileWidget>();
@@ -816,8 +727,6 @@ void Advanced::start(Frame& frame) {
     call("ColorProfile", ColorProfileOpcode::GetProfile, 0u, hear);
     call("AudioEq", AudioEqOpcode::GetEq, 0u, hear);
     call("SystemSounds", SystemSoundsOpcode::GetState, 0u, hear);
-    call("NotifSchedule", NotifScheduleOpcode::GetSchedule, 0u, hear);
-    call("FocusMode", FocusModeOpcode::GetState, 0u, hear);
     call("BatteryHealth", BatteryHealthOpcode::GetState, 0u, hear);
     call("Gesture", GestureOpcode::GetConfig, 0u, hear);
     call("LocationServices", LocationOpcode::GetState, 0u, hear);
@@ -839,40 +748,7 @@ void Advanced::start(Frame& frame) {
         }
         rotate_says_->setText(rotate_folder_.empty() ? fbx::xkit::tr("Choose a folder of pictures first") : rotate_folder_);
     });
-    configured("shell.interrupt", [this](const std::string& v) {
-        interrupt_ = split(v);
-        // Who has sent any: with a switch each, for coming through all the same.
-        lists_["interrupt"].load = [this] {
-            const auto ask = std::make_shared<std::function<void(uint32_t)>>();
-            const uint32_t asked = lists_["interrupt"].asked;
-            *ask = [this, asked, weak = std::weak_ptr(ask)](uint32_t i) {
-                call("Notification", NotificationOpcode::Senders, i, [this, asked, i, self = weak.lock()](const XBusMessage& m) {
-                    List& l = lists_["interrupt"];
-                    const auto s = as<NotificationSender>(m);
-                    if (asked != l.asked) return;
-                    if (i >= s.total_ || i > 200) {
-                        if (!l.shown) { l.rows->clearChildren(); l.rows->addChild(tile(l.none, "")); }
-                        XApplication::requestFrame();
-                        return;
-                    }
-                    const std::string app = str(s.app_name_);
-                    auto on = std::make_shared<SwitchWidget>(std::ranges::find(interrupt_, app) != interrupt_.end(), [this, app](bool v) {
-                        std::erase(interrupt_, app);
-                        if (v) interrupt_.push_back(app);
-                        std::string all;
-                        for (const auto& a : interrupt_) all += (all.empty() ? "" : ",") + a;
-                        config("shell.interrupt", all);
-                    });
-                    on->setAccessibilityLabel(fbx::xkit::trf("{0} may interrupt", {app}));
-                    add(l, tile(app, "", on));
-                    if (self) (*self)(i + 1);
-                });
-            };
-            (*ask)(0);
-        };
-        reload("interrupt");
-    });
-    for (const char* id : {"wake", "savedwifi", "sounds", "replace", "limits"}) reload(id);
+    for (const char* id : {"wake", "savedwifi", "replace", "limits"}) reload(id);
 }
 
 void Advanced::heard(const XBusMessage& m) {
@@ -913,19 +789,6 @@ void Advanced::heard(const XBusMessage& m) {
         const auto s = as<SystemSoundsState>(m);
         sounds_->setValue(s.enabled_ != 0);
         sounds_loud_->setValue(static_cast<float>(std::min(s.volume_pct_, 100u)));
-    } else if (from == "NotifSchedule" && (op(NotifScheduleOpcode::GetSchedule) || op(NotifScheduleOpcode::ScheduleChanged))) {
-        schedule_now_ = as<NotifSchedule>(m);
-        schedule_known_ = true;
-        schedule_->setValue(schedule_now_.enabled_ != 0);
-        from_->setSelected(static_cast<int>(std::min(schedule_now_.start_hour_, 23u)));
-        until_->setSelected(static_cast<int>(std::min(schedule_now_.end_hour_, 23u)));
-        weekends_->setValue(schedule_now_.weekend_only_ != 0);
-        alarms_->setValue(schedule_now_.allow_alarms_ != 0);
-    } else if (from == "FocusMode" && (op(FocusModeOpcode::GetState) || op(FocusModeOpcode::StateChanged))) {
-        const auto s = as<FocusModeState>(m);
-        focusing_ = s.active_ != 0;
-        focus_->setText(focusing_ ? fbx::xkit::tr("End") : fbx::xkit::tr("Start"));
-        focus_says_->setText(!focusing_ ? fbx::xkit::tr("No notifications for a while, to get something done") : s.remaining_secs_ ? fbx::xkit::trf("{0} left", {minutes((s.remaining_secs_ + 59) / 60)}) : fbx::xkit::tr("On until you end it"));
     } else if (from == "BatteryHealth") {
         const auto s = as<BatteryHealthState>(m);
         health_says_->setText(s.health_pct_ ? joined({trFormat("It still holds {}% of what it did when new", s.health_pct_), s.cycle_count_ ? trFormat("Charged {} times", s.cycle_count_) : ""})
@@ -1007,7 +870,6 @@ void Advanced::heard(const XBusMessage& m) {
     else if (from == "FileSync" && op(FileSyncOpcode::JobsChanged)) reload("sync");
     else if (from == "TextReplacement" && op(TextReplacementOpcode::ShortcutsChanged)) reload("replace");
     else if (from == "AppTimeLimit" && op(AppTimeLimitOpcode::LimitsChanged)) { reload("limits"); reload("screentime"); }
-    else if (from == "NotifSound" && op(NotifSoundOpcode::SoundsChanged)) reload("sounds");
     else if (from == "Backup" && op(BackupOpcode::JobStateChanged)) reload("backups");
     else if (from == "UsbDevice" && op(UsbDeviceOpcode::DeviceChanged)) reload("usb");
     else if (from == "InputDevice" && op(InputDeviceOpcode::DeviceChanged)) reload("inputs");

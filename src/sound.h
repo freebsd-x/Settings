@@ -2,7 +2,7 @@
 // Sound: the volume, the output and the microphone used, each app's own volume. What's known
 // is kept here, and each row says it (xkit/component.h): a change made here or elsewhere (the
 // taskbar, a headset that comes) changes what's known, and the rows that show it are said again.
-#include "frame.h"
+#include "part.h"
 #include "shared/protocol/audio.h"
 
 namespace settings {
@@ -14,7 +14,6 @@ public:
     void heard(const XBusMessage& m);
 
 private:
-    class Part;                               // a row
     // The devices there are, and which is chosen.
     struct Devices {
         bool known = false;

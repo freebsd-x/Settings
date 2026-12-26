@@ -16,7 +16,6 @@ public:
     [[nodiscard]] Page mouse();
     [[nodiscard]] Page keyboard();
     [[nodiscard]] Page time();
-    [[nodiscard]] std::vector<Section> notifications();
     [[nodiscard]] std::vector<Section> apps();
     [[nodiscard]] std::vector<Section> permissions();
     [[nodiscard]] Section storage();
@@ -32,8 +31,6 @@ private:
     void askTime();
     void showTime(const fbx::shared::TimezoneState& t);
     void showZones();
-    void askNotices();
-    void askSender(uint32_t i);
     void askDefaults(uint32_t page);
     void askChoices(const std::string& category, uint32_t i, std::vector<fbx::shared::DefaultAppChoice> so_far, size_t row);
     void askStartup(uint32_t page);
@@ -65,10 +62,7 @@ private:
     std::shared_ptr<ListViewWidget> zone_list_;
     std::shared_ptr<SegmentedControlWidget> hour12_;
 
-    std::shared_ptr<SwitchWidget> dnd_;
-    std::shared_ptr<DropdownWidget> dnd_for_;
-    std::shared_ptr<TextWidget> dnd_until_;
-    std::shared_ptr<FlexColumn> senders_, defaults_, startup_, allowed_, disks_;
+    std::shared_ptr<FlexColumn> defaults_, startup_, allowed_, disks_;
     std::shared_ptr<SwitchWidget> camera_, microphone_;
 };
 

@@ -1,34 +1,13 @@
 #include "sound.h"
 #include "shared/audio_device_icon.h"
-#include "xkit/component.h"
 
 namespace settings {
 
 using namespace fbx::shared;
 
-class Sound::Part : public Component {
-public:
-    explicit Part(std::function<W()> what) : what_(std::move(what)) {}
-private:
-    W build() override { return what_(); }
-    std::function<W()> what_;
-};
-
 namespace {
 
 constexpr uint32_t kAsItIs = 0xFFFFFFFFu;     // (of the level or the mute, when the other is set)
-
-// Every page of a list (one device, one app a page), then `done` with them.
-template <typename P>
-void pages(AudioOpcode op, std::function<void(std::vector<P>)> done, uint32_t page = 0, std::vector<P> got = {}) {
-    call("Audio", op, page, [op, done, page, got](const XBusMessage& m) {
-        auto all = got;
-        const P p = as<P>(m);
-        if (p.valid_) all.push_back(p);
-        if (p.valid_ && p.has_more_ && page < 16) pages<P>(op, done, page + 1, std::move(all));
-        else done(std::move(all));
-    });
-}
 
 bool same(const std::vector<AudioDevicePage>& a, const std::vector<AudioDevicePage>& b) {
     return std::equal(a.begin(), a.end(), b.begin(), b.end(), [](const AudioDevicePage& x, const AudioDevicePage& y) {
@@ -168,21 +147,21 @@ void Sound::show(const AudioVolumeState& s) {
 }
 
 void Sound::ask() {
-    pages<AudioDevicePage>(AudioOpcode::ListSinks, [this](std::vector<AudioDevicePage> now) {
+    every<AudioDevicePage>("Audio", AudioOpcode::ListSinks, [this](std::vector<AudioDevicePage> now) {
         int chosen = -1;
         for (size_t i = 0; i < now.size(); ++i) if (now[i].device_.is_default_ & 1u) chosen = static_cast<int>(i);
         took(outputs_, std::move(now), chosen, output_row_, [this](int i) {
             if (i >= 0 && i < static_cast<int>(outputs_.all.size())) choose(AudioOpcode::SetDefaultSink, str(outputs_.all[static_cast<size_t>(i)].device_.path_));
         });
-    });
-    pages<AudioDevicePage>(AudioOpcode::ListSources, [this](std::vector<AudioDevicePage> now) {
+    }, 17);
+    every<AudioDevicePage>("Audio", AudioOpcode::ListSources, [this](std::vector<AudioDevicePage> now) {
         int chosen = 0;                       // Automatic, before them
         for (size_t i = 0; i < now.size(); ++i) if (now[i].device_.is_default_ & 2u) chosen = static_cast<int>(i) + 1;
         took(inputs_, std::move(now), chosen, input_row_, [this](int i) {
             if (i >= 0 && i <= static_cast<int>(inputs_.all.size())) choose(AudioOpcode::SetDefaultSource, i == 0 ? "" : str(inputs_.all[static_cast<size_t>(i) - 1].device_.path_));
         });
-    });
-    pages<AudioStreamPage>(AudioOpcode::ListStreams, [this](std::vector<AudioStreamPage> now) {
+    }, 17);
+    every<AudioStreamPage>("Audio", AudioOpcode::ListStreams, [this](std::vector<AudioStreamPage> now) {
         const bool same = std::equal(now.begin(), now.end(), apps_.begin(), apps_.end(), [](const AudioStreamPage& p, const auto& a) {
             return p.stream_.stream_id_ == a.stream_id_ && p.stream_.volume_ == a.volume_ && str(p.stream_.app_name_) == str(a.app_name_);
         });
@@ -190,7 +169,7 @@ void Sound::ask() {
         apps_.clear();
         for (const auto& p : now) apps_.push_back(p.stream_);
         apps_row_->rebuild();
-    });
+    }, 17);
 }
 
 // A volume's change has the devices and the apps asked for too: mostly they're the same, and

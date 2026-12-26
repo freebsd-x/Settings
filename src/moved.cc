@@ -263,49 +263,6 @@ void Moved::showTime(const TimezoneState& t) {
 
 void Moved::askTime() { call("Timezone", TimezoneOpcode::GetTZ, 0u, [this](const XBusMessage& m) { showTime(as<TimezoneState>(m)); }); }
 
-// ── Notifications ───────────────────────────────────────────────────────────────
-
-std::vector<Section> Moved::notifications() {
-    dnd_for_ = std::make_shared<DropdownWidget>(std::vector<std::string>{fbx::xkit::tr("Until I turn it off"), fbx::xkit::tr("For an hour"), fbx::xkit::tr("For 8 hours"), fbx::xkit::tr("Until tomorrow")}, 0, [this](int) {
-        if (dnd_->value()) dnd_->onChanged()(true);
-    });
-    dnd_for_->setAccessibilityLabel(fbx::xkit::tr("Do Not Disturb for how long"));
-    dnd_ = std::make_shared<SwitchWidget>(false, [this](bool on) {
-        DoNotDisturbRequest r{};
-        r.enabled_ = on;
-        r.duration_ = static_cast<uint32_t>(std::max(0, dnd_for_->selected()));
-        call("DoNotDisturb", DoNotDisturbOpcode::SetState, r);
-    });
-    dnd_until_ = text("No cards and no sounds. What comes is in the list.", textSize(TextRole::Body));
-    dnd_->setAccessibilityLabel(fbx::xkit::tr("Do Not Disturb"));
-    auto quiet = std::make_shared<ListTileWidget>();
-    quiet->setTitle(text("Do Not Disturb", textSize(TextRole::Subtitle))).setSubtitle(dnd_until_).setTrailing(dnd_);
-    senders_ = listOf("No app has sent any yet.");
-    return {{"Quiet", {{"dnd", quiet}, {"", choice("How Long", dnd_for_)}}},
-            {"Who May Notify You", {{"senders", senders_}}}};
-}
-
-void Moved::askNotices() {
-    call("DoNotDisturb", DoNotDisturbOpcode::GetState, 0u, [this](const XBusMessage& m) { heard(m); });
-    askSender(0);
-}
-
-void Moved::askSender(uint32_t i) {
-    call("Notification", NotificationOpcode::Senders, i, [this, i](const XBusMessage& m) {
-        const auto s = as<NotificationSender>(m);
-        if (i >= s.total_ || i > 200) return;
-        const std::string name = str(s.app_name_);
-        auto on = std::make_shared<SwitchWidget>(!s.muted_, [name](bool may) {
-            NotifAppMuteRequest r{};
-            put(r.app_name_, name);
-            call("Notification", may ? NotificationOpcode::UnmuteApp : NotificationOpcode::MuteApp, r);
-        });
-        addTo(senders_, tile(name, "", on), i == 0);
-        askSender(i + 1);
-        XApplication::requestFrame();
-    });
-}
-
 // ── Apps ────────────────────────────────────────────────────────────────────────
 
 std::vector<Section> Moved::apps() {
@@ -470,7 +427,6 @@ void Moved::start(Frame& frame) {
     askLanguages();
     askShortcuts(0);
     askTime();
-    askNotices();
     askDefaults(0);
     askStartup(0);
     askPrivacy();
@@ -493,22 +449,6 @@ void Moved::heard(const XBusMessage& m) {
     else if (is(m, "InputMethod", ImOpcode::MethodChanged)) askLanguages();
     else if (is(m, "KeyboardShortcuts", KeyboardShortcutOpcode::ShortcutsChanged)) askShortcuts(0);
     else if (is(m, "Timezone", TimezoneOpcode::TZChanged)) showTime(as<TimezoneState>(m));
-    else if (from == "com.freebsdx.DoNotDisturb") {
-        const auto d = as<DoNotDisturbState>(m);
-        dnd_->setValue(d.enabled_ != 0);
-        if (d.enabled_) dnd_for_->setSelected(static_cast<int>(std::min(d.duration_, 3u)));
-        std::string until = fbx::xkit::tr("No cards and no sounds. What comes is in the list.");
-        if (d.enabled_ && d.ends_at_ts_) {
-            const std::time_t t = d.ends_at_ts_;
-            std::tm tm{};
-            if (::localtime_r(&t, &tm)) {
-                std::string clock = fbx::xkit::localTime(tm, XApplication::hour12() ? "%l:%M %p" : "%H:%M", fbx::xkit::kClock, XApplication::hour12());
-                while (!clock.empty() && clock.front() == ' ') clock.erase(0, 1);   // (%l's space)
-                until = fbx::xkit::trf("On until {0}", {clock});
-            }
-        }
-        dnd_until_->setText(until);
-    } else if (is(m, "Notification", NotificationOpcode::MutedAppsChanged)) askSender(0);
     else if (is(m, "DefaultApps", DefaultAppsOpcode::DefaultsChanged)) askDefaults(0);
     else if (is(m, "LoginItems", LoginItemOpcode::ItemsChanged)) askStartup(0);
     else if (is(m, "AppSandbox", AppSandboxOpcode::PermsChanged)) askPermissions(0);

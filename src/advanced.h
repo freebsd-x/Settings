@@ -15,7 +15,6 @@ public:
     [[nodiscard]] Section display();
     [[nodiscard]] Section rotation();
     [[nodiscard]] std::vector<Section> sound();
-    [[nodiscard]] std::vector<Section> notifications();
     [[nodiscard]] Section battery();
     [[nodiscard]] Section gestures();
     [[nodiscard]] Section replacements();
@@ -52,11 +51,8 @@ private:
     void entries(const std::string& id, const char* service, Op op, Each each, uint32_t most = 60);
 
     void sendEq();
-    void sendSchedule();
     void sendRotation();
     void askUpdates();
-    static void config(const std::string& key, const std::string& value);
-    static void configured(const std::string& key, std::function<void(const std::string&)> then);
 
     Frame* frame_ = nullptr;
     std::map<std::string, List> lists_;
@@ -68,22 +64,20 @@ private:
     std::shared_ptr<TextWidget> remote_says_, x11_says_, clear_says_;
     bool remote_password_ = false;
 
-    std::shared_ptr<SwitchWidget> firewall_, adblock_, ntp_, ssh_, sounds_, schedule_, weekends_, alarms_, gestures_, restore_, location_, rotate_;
-    std::shared_ptr<TextWidget> firewall_says_, adblock_says_, ntp_says_, ssh_says_, focus_says_, health_says_, update_says_, keychain_says_, rotate_says_;
+    std::shared_ptr<SwitchWidget> firewall_, adblock_, ntp_, ssh_, sounds_, gestures_, restore_, location_, rotate_;
+    std::shared_ptr<TextWidget> firewall_says_, adblock_says_, ntp_says_, ssh_says_, health_says_, update_says_, keychain_says_, rotate_says_;
     std::shared_ptr<SegmentedControlWidget> proxy_, colours_, eq_;
     std::shared_ptr<TextInputWidget> proxy_host_, proxy_port_, proxy_not_, dns_, dns2_;
     std::shared_ptr<SliderWidget> bands_[5], sounds_loud_;
-    std::shared_ptr<DropdownWidget> from_, until_, rotate_every_;
+    std::shared_ptr<DropdownWidget> rotate_every_;
     std::shared_ptr<StepperWidget> three_, four_, pinch_;
-    std::shared_ptr<ButtonWidget> focus_, install_;
+    std::shared_ptr<ButtonWidget> install_;
     fbx::shared::ProxyConfig proxy_now_{};
     fbx::shared::DnsResolverConfig dns_now_{};
-    fbx::shared::NotifSchedule schedule_now_{};
     fbx::shared::GestureConfig gestures_now_{};
-    bool schedule_known_ = false, gestures_known_ = false, focusing_ = false;
+    bool gestures_known_ = false;
     std::string rotate_folder_;
     uint32_t folder_asked_ = 0;
-    std::vector<std::string> interrupt_;
 };
 
 }  // namespace settings
