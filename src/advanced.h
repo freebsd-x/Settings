@@ -56,7 +56,6 @@ private:
     [[nodiscard]] W adblock();
     [[nodiscard]] W clock();
     [[nodiscard]] W login();
-    [[nodiscard]] W x11();
 
     void sendEq();
     void sendRotation();
@@ -80,14 +79,15 @@ private:
     std::shared_ptr<DropdownWidget> rotate_every_;
     std::shared_ptr<StepperWidget> three_, four_, pinch_;
     std::shared_ptr<ButtonWidget> install_;
-    std::shared_ptr<Part> firewall_row_, adblock_row_, ntp_row_, login_row_, x11_row_;
+    std::shared_ptr<Part> firewall_row_, adblock_row_, ntp_row_, login_row_;
     fbx::shared::FirewallStatus firewall_now_{};
     fbx::shared::AdBlockStatus adblock_now_{};
     fbx::shared::NtpState ntp_now_{};
     fbx::shared::RemoteLoginState login_now_{};
-    fbx::shared::XWaylandStatus x11_now_{};
     fbx::shared::ProxyConfig proxy_now_{};
     fbx::shared::DnsResolverConfig dns_now_{};
+    std::vector<std::string> proxy_given_, dns_given_;        // what their fields were given last
+    int proxy_given_on_ = 0;
     fbx::shared::GestureConfig gestures_now_{};
     bool gestures_known_ = false;
     std::string rotate_folder_;

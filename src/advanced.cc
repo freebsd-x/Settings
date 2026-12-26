@@ -52,6 +52,21 @@ constexpr int8_t kEq[4][5] = {{0, 0, 0, 0, 0}, {6, 3, 0, -1, -1}, {-2, -1, 3, 4,
 constexpr const char* kBands[] = {"Bass", "Low middle", "Middle", "High middle", "Treble"};
 constexpr int kEvery[] = {300, 900, 1800, 3600, 86400};
 
+// What the desktop has, into its fields: unless something typed (or chosen, `touched`) there
+// isn't saved yet, which stays, all of it. Were they filled?
+bool fill(std::vector<std::string>& given, const std::vector<std::pair<std::shared_ptr<TextInputWidget>, std::string>>& now, bool touched = false) {
+    given.resize(now.size());
+    bool typed = false, saved = true;                         // saved: what's in them is what the desktop has now
+    for (size_t i = 0; i < now.size(); ++i) {
+        typed = typed || now[i].first->text() != given[i];
+        saved = saved && now[i].first->text() == now[i].second;
+        given[i] = now[i].second;
+    }
+    if (touched || (typed && !saved)) return false;
+    for (const auto& [field, text] : now) field->setText(text);
+    return true;
+}
+
 }  // namespace
 
 // ── Lists ───────────────────────────────────────────────────────────────────────
@@ -149,7 +164,6 @@ Page Advanced::page() {
     adblock_row_ = part(&Advanced::adblock);
     ntp_row_ = part(&Advanced::clock);
     login_row_ = part(&Advanced::login);
-    x11_row_ = part(&Advanced::x11);
     auto block = button("Block", asks("Block everything coming in?", "Nothing on the network can then connect to this computer, remote login included. Turning the firewall off or on again undoes it.",
                                       "Block", [] { call("Firewall", FirewallOpcode::BlockAllInbound); }), "Block everything coming in");
     auto wol_name = field("Its name", 150), wol_mac = field("Its address, as 00:11:22:33:44:55", 270);
@@ -310,7 +324,7 @@ Page Advanced::page() {
                      {"ntp", ntp_row_},
                      {"ssh", login_row_},
                      {"wake", choice("Wake another computer", column({lists_["wake"].rows, line({wol_name, wol_mac, wol_add})}))}}},
-        {"The System", {{"x11", x11_row_}, {"services", services}, {"boots", boots}, {"modules", modules}, {"jails", jails}, {"cron", cron}, {"sshkeys", keys},
+        {"The System", {{"services", services}, {"boots", boots}, {"modules", modules}, {"jails", jails}, {"cron", cron}, {"sshkeys", keys},
                         {"env", env}, {"", choice("Set a variable", line({env_name, env_value, env_add}))}}},
         {"Looking for Problems", {{"log", log}, {"crashes", crashes}, {"logins", logins}, {"sessions", sessions}, {"drives", drives}, {"heat", heat}, {"connections", connections}}},
     }};
@@ -321,7 +335,7 @@ Page Advanced::page() {
 
 W Advanced::firewall() {
     const auto& s = firewall_now_;
-    return tile("Firewall", s.block_all_ ? "On: nothing coming in is let through" : s.enabled_ ? "On, with the rules in /etc/pf.conf" : "Off",
+    return tile("Firewall", s.block_all_ ? "On: nothing coming in is let through" : s.enabled_ ? "On, with the rules in /etc/pf.conf" : s.unknown_ ? "It can't be told whether it's on" : "Off",
                 std::make_shared<SwitchWidget>(s.enabled_ != 0, [this](bool on) {
         firewall_now_.enabled_ = on;
         firewall_now_.block_all_ = 0;                         // (either way that's undone)
@@ -361,15 +375,6 @@ W Advanced::login() {
         login_row_->rebuild();                                // (on only once the desktop says so)
         if (!on) return go(false);
         Dialog::confirm("Turn on remote login?", "Anyone who can reach this computer and knows a password or has a key can then log in, with ssh.", "Turn On", [go] { go(true); });
-    }));
-}
-
-W Advanced::x11() {
-    const auto& s = x11_now_;
-    return tile("Older programs (X11)", s.running_ ? fbx::xkit::trf("They can run, on display {0}", {str(s.display_)}) : "Off: older programs that need X11 can't start",
-                std::make_shared<SwitchWidget>(s.running_ != 0, [this](bool on) {
-        x11_row_->rebuild();
-        call("XWayland", on ? XWaylandOpcode::Enable : XWaylandOpcode::Disable);
     }));
 }
 
@@ -767,7 +772,6 @@ void Advanced::start(Frame& frame) {
     call("MonoAudio", MonoAudioOpcode::GetState, 0u, hear);
     call("RemoteDesktop", RemoteDesktopOpcode::GetStatus, 0u, hear);
     call("KeyboardBacklight", KeyboardBacklightOpcode::GetState, 0u, hear);
-    call("XWayland", XWaylandOpcode::GetStatus, 0u, hear);
     call("OptStorage", OptStorageOpcode::GetState, 0u, hear);
     configured("shell.updates", [this](const std::string& v) { look_daily_->setValue(v != "0"); });
     configured("shell.restore", [this](const std::string& v) { restore_->setValue(v == "1"); });
@@ -792,17 +796,16 @@ void Advanced::heard(const XBusMessage& m) {
         firewall_row_->rebuild();
     } else if (from == "DnsConfig" && (op(DnsConfigOpcode::GetConfig) || op(DnsConfigOpcode::ConfigChanged))) {
         dns_now_ = as<DnsResolverConfig>(m);
-        dns_->setText(str(dns_now_.primary_));
-        dns2_->setText(str(dns_now_.secondary_));
+        fill(dns_given_, {{dns_, str(dns_now_.primary_)}, {dns2_, str(dns_now_.secondary_)}});
     } else if (from == "AdBlock" && (op(AdBlockOpcode::GetStatus) || op(AdBlockOpcode::StatusChanged))) {
         adblock_now_ = as<AdBlockStatus>(m);
         adblock_row_->rebuild();
     } else if (from == "Proxy") {
         proxy_now_ = as<ProxyConfig>(m);
-        proxy_->setSelected(proxy_now_.mode_ == 2 ? 1 : 0);
-        proxy_host_->setText(str(proxy_now_.http_host_));
-        proxy_port_->setText(proxy_now_.http_port_ ? std::to_string(proxy_now_.http_port_) : "");
-        proxy_not_->setText(str(proxy_now_.no_proxy_));
+        const int on = proxy_now_.mode_ == 2 ? 1 : 0;
+        const bool chosen = proxy_->selected() != std::exchange(proxy_given_on_, on);
+        if (fill(proxy_given_, {{proxy_host_, str(proxy_now_.http_host_)}, {proxy_port_, proxy_now_.http_port_ ? std::to_string(proxy_now_.http_port_) : ""}, {proxy_not_, str(proxy_now_.no_proxy_)}}, chosen && proxy_->selected() != on))
+            proxy_->setSelected(on);
     } else if (from == "NTP" && (op(NtpOpcode::GetState) || op(NtpOpcode::StateChanged))) {
         ntp_now_ = as<NtpState>(m);
         ntp_row_->rebuild();
@@ -866,9 +869,6 @@ void Advanced::heard(const XBusMessage& m) {
         key_light_->setValue(s.enabled_ != 0);
         key_light_much_->setValue(static_cast<float>(std::min(s.brightness_, 100u)));
         if (frame_) for (const char* r : {"keylight", "keylightmuch"}) frame_->hide(r, !s.available_);
-    } else if (from == "XWayland" && (op(XWaylandOpcode::GetStatus) || op(XWaylandOpcode::StatusChanged))) {
-        x11_now_ = as<XWaylandStatus>(m);
-        x11_row_->rebuild();
     } else if (from == "OptStorage" && (op(OptStorageOpcode::GetState) || op(OptStorageOpcode::StateChanged))) {
         const auto s = as<OptStorageState>(m);
         clear_->setValue(s.enabled_ != 0);
