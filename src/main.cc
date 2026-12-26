@@ -6,6 +6,7 @@
 #include "advanced.h"
 #include "accounts.h"
 #include "multitasking.h"
+#include "sound.h"
 #include "moved.h"
 #include "installed.h"
 #include "shared/protocol.h"
@@ -21,7 +22,6 @@
 #include <cstring>
 #include <iostream>
 #include "shared/icons.h"
-#include "shared/audio_device_icon.h"
 
 using namespace fbx::xkit;
 using namespace fbx::shared;
@@ -106,34 +106,6 @@ static std::shared_ptr<Widget> radio_row(const std::shared_ptr<RadioGroupControl
     auto out = std::make_shared<FlexRow>(std::move(row));
     out->setCrossAxisAlignment(CrossAxisAlignment::Center);
     return out;
-}
-
-// A choice per line (names too long to sit side by side: devices): each circle, its
-// icon if it has one (what the device is), and its name.
-static std::shared_ptr<Widget> radio_list(const std::shared_ptr<RadioGroupController>& group,
-                                          const std::vector<std::string>& labels,
-                                          const std::vector<std::string>& icons = {}) {
-    std::vector<std::shared_ptr<Widget>> rows{std::make_shared<Spacer>(1, 6)};
-    for (size_t i = 0; i < labels.size(); ++i) {
-        if (i) rows.push_back(std::make_shared<Spacer>(1, 8));
-        auto dot = std::make_shared<RadioButtonWidget>(group, static_cast<int>(i));
-        dot->setCursor(CursorShape::Pointer);
-        dot->setAccessibilityLabel(fbx::xkit::tr(labels[i]));
-        std::vector<std::shared_ptr<Widget>> parts{dot, std::make_shared<Spacer>(8, 1)};
-        if (i < icons.size() && !icons[i].empty()) {
-            auto icon = std::make_shared<TextWidget>(icons[i], textSize(TextRole::Subtitle));
-            icon->setColor(ThemeRole::TextSecondary);
-            parts.push_back(icon);
-            parts.push_back(std::make_shared<Spacer>(6, 1));
-        }
-        parts.push_back(std::make_shared<TextWidget>(fbx::xkit::tr(labels[i]), textSize(TextRole::Body)));
-        auto row = std::make_shared<FlexRow>(std::move(parts));
-        row->setCrossAxisAlignment(CrossAxisAlignment::Center);
-        // The whole line chooses it, its name as well as the circle.
-        rows.push_back(std::make_shared<GestureDetectorWidget>(row,
-            [group, i](float, float) { group->select(static_cast<int>(i)); }));
-    }
-    return std::make_shared<FlexColumn>(std::move(rows));
 }
 
 // The system this runs on: "FreeBSD 15.1-RELEASE-p5".
@@ -551,169 +523,6 @@ int main(int argc, char** argv) {
         .setSubtitle(std::make_shared<TextWidget>(
             "High Dynamic Range — HDR10, 10-bit wide-gamut (BT.2020)", textSize(TextRole::Body)))
         .setTrailing(hdr_sw);
-
-
-    // ── Sound ──────────────────────────────────────────────────────────────
-    auto volume_slider = std::make_shared<SliderWidget>(0.8f, 0.0f, 1.0f,
-        [](float v) {
-            if (!g_xbus) return;
-            AudioVolumeRequest req{};
-            req.volume_ = static_cast<uint32_t>(v * 100.0f);
-            req.muted_  = 0xFFFFFFFFu; // leave mute unchanged
-            g_xbus->Call("com.freebsdx.Audio",
-                static_cast<uint32_t>(AudioOpcode::SetVolume),
-                {reinterpret_cast<const uint8_t*>(&req), sizeof(req)},
-                [](const XBusMessage&) {});
-        });
-
-    auto tile_volume = std::make_shared<ListTileWidget>();
-    tile_volume
-        ->setTitle(std::make_shared<TextWidget>(fbx::xkit::tr("Output Volume"), textSize(TextRole::Subtitle)))
-        .setSubtitle(volume_slider);
-
-    auto mute_sw = std::make_shared<SwitchWidget>(false, [](bool v) {
-        if (!g_xbus) return;
-        AudioVolumeRequest req{};
-        req.volume_ = 0xFFFFFFFFu; // leave level unchanged
-        req.muted_  = v ? 1u : 0u;
-        g_xbus->Call("com.freebsdx.Audio",
-            static_cast<uint32_t>(AudioOpcode::SetVolume),
-            {reinterpret_cast<const uint8_t*>(&req), sizeof(req)},
-            [](const XBusMessage&) {});
-    });
-    auto tile_mute = std::make_shared<ListTileWidget>();
-    tile_mute
-        ->setTitle(std::make_shared<TextWidget>(fbx::xkit::tr("Mute"), textSize(TextRole::Subtitle)))
-        .setTrailing(mute_sw);
-
-    // Output device selector — populated from ListSinks on connect.
-    auto sink_label = std::make_shared<TextWidget>(fbx::xkit::tr("—"), textSize(TextRole::Body));
-    auto sink_col   = std::make_shared<FlexColumn>(
-        std::vector<std::shared_ptr<Widget>>{sink_label});
-
-    auto tile_output = std::make_shared<ListTileWidget>();
-    tile_output
-        ->setTitle(std::make_shared<TextWidget>(fbx::xkit::tr("Output Device"), textSize(TextRole::Subtitle)))
-        .setSubtitle(sink_col);
-    // Every output (one a page: headphones while they play come after the built-in
-    // ones), filled on connect and whenever Audio says something changed.
-    auto refresh_outputs = std::make_shared<std::function<void()>>();
-    *refresh_outputs = [sink_col, weak = std::weak_ptr<std::function<void()>>(refresh_outputs)]() {
-        if (!g_xbus) return;
-        auto got = std::make_shared<std::vector<AudioDevicePage>>();
-        auto fetch = std::make_shared<std::function<void(uint32_t)>>();
-        *fetch = [sink_col, got, weak, wf = std::weak_ptr<std::function<void(uint32_t)>>(fetch)](uint32_t page) {
-            g_xbus->Call("com.freebsdx.Audio", static_cast<uint32_t>(AudioOpcode::ListSinks),
-                {reinterpret_cast<const uint8_t*>(&page), sizeof(page)},
-                [sink_col, got, weak, f = wf.lock(), page](const XBusMessage& resp) {   // (f: alive while a page is asked for)
-                    AudioDevicePage pg{};
-                    std::memcpy(&pg, resp.payload_, sizeof(pg));
-                    if (pg.valid_) got->push_back(pg);
-                    if (pg.valid_ && pg.has_more_ && page < 16 && f) { (*f)(page + 1); return; }
-                    sink_col->clearChildren();
-                    if (got->empty()) {
-                        sink_col->addChild(std::make_shared<TextWidget>(fbx::xkit::tr("No output devices"), textSize(TextRole::Body)));
-                        return;
-                    }
-                    std::vector<std::string> names, paths, icons;
-                    int now = -1;
-                    for (const auto& pg : *got) {
-                        const AudioDevice& d = pg.device_;
-                        if (d.is_default_ & 1u) now = static_cast<int>(names.size());
-                        names.emplace_back(d.name_);
-                        paths.emplace_back(d.path_);
-                        icons.emplace_back(audioDeviceIcon(pg.kind_));
-                    }
-                    auto group = RadioGroupController::create();
-                    group->select(now);                   // (before anyone listens: it's what is)
-                    group->subscribe([weak, paths](int i) {
-                        if (!g_xbus || i < 0 || i >= static_cast<int>(paths.size())) return;
-                        AudioDeviceRequest req{};
-                        std::strncpy(req.path_, paths[i].c_str(), sizeof(req.path_) - 1);
-                        g_xbus->Call("com.freebsdx.Audio", static_cast<uint32_t>(AudioOpcode::SetDefaultSink),
-                            {reinterpret_cast<const uint8_t*>(&req), sizeof(req)},
-                            [weak](const XBusMessage&) { if (auto r = weak.lock()) (*r)(); });
-                    });
-                    sink_col->addChild(radio_list(group, names, icons));
-                });
-        };
-        (*fetch)(0);
-    };
-
-    // Microphone: which input recordings come from. Automatic (a headset's while it's
-    // connected, else the built-in one), or one chosen. Filled from ListSources on
-    // connect and whenever Audio says something changed (VolumeChanged).
-    auto input_col = std::make_shared<FlexColumn>(
-        std::vector<std::shared_ptr<Widget>>{std::make_shared<TextWidget>(fbx::xkit::tr("—"), textSize(TextRole::Body))});
-    auto tile_input = std::make_shared<ListTileWidget>();
-    tile_input
-        ->setTitle(std::make_shared<TextWidget>(fbx::xkit::tr("Microphone"), textSize(TextRole::Subtitle)))
-        .setSubtitle(input_col);
-    auto refresh_inputs = std::make_shared<std::function<void()>>();
-    *refresh_inputs = [input_col, weak = std::weak_ptr<std::function<void()>>(refresh_inputs)]() {
-        if (!g_xbus) return;
-        // Every page (one input each), then the rows.
-        auto got = std::make_shared<std::vector<AudioDevicePage>>();
-        auto fetch = std::make_shared<std::function<void(uint32_t)>>();
-        *fetch = [input_col, got, weak, wf = std::weak_ptr<std::function<void(uint32_t)>>(fetch)](uint32_t page) {
-            g_xbus->Call("com.freebsdx.Audio", static_cast<uint32_t>(AudioOpcode::ListSources),
-                {reinterpret_cast<const uint8_t*>(&page), sizeof(page)},
-                [input_col, got, weak, f = wf.lock(), page](const XBusMessage& resp) {   // (f: alive while a page is asked for)
-                    AudioDevicePage pg{};
-                    std::memcpy(&pg, resp.payload_, sizeof(pg));
-                    if (pg.valid_) got->push_back(pg);
-                    if (pg.valid_ && pg.has_more_ && page < 16 && f) { (*f)(page + 1); return; }
-                    auto choose = [weak](std::string path) {
-                        if (!g_xbus) return;
-                        AudioDeviceRequest req{};
-                        std::strncpy(req.path_, path.c_str(), sizeof(req.path_) - 1);
-                        g_xbus->Call("com.freebsdx.Audio", static_cast<uint32_t>(AudioOpcode::SetDefaultSource),
-                            {reinterpret_cast<const uint8_t*>(&req), sizeof(req)},
-                            [weak](const XBusMessage&) { if (auto r = weak.lock()) (*r)(); });
-                    };
-                    input_col->clearChildren();
-                    if (got->empty()) {
-                        input_col->addChild(std::make_shared<TextWidget>(
-                            "No microphone (or the microphone is blocked in Privacy)", textSize(TextRole::Body)));
-                        return;
-                    }
-                    // Automatic first, then each input; the chosen one (or Automatic) selected.
-                    std::vector<std::string> names{"Automatic"}, paths{""}, icons{""};
-                    int now = 0;
-                    std::string in_use;
-                    for (const auto& pg : *got) {
-                        const AudioDevice& d = pg.device_;
-                        if (d.is_default_ & 2u) now = static_cast<int>(names.size());
-                        if (d.is_default_ & 1u) in_use = d.name_;
-                        names.emplace_back(d.name_);
-                        paths.emplace_back(d.path_);
-                        icons.emplace_back(audioDeviceIcon(pg.kind_));
-                    }
-                    auto group = RadioGroupController::create();
-                    group->select(now);
-                    group->subscribe([choose, paths](int i) {
-                        if (i >= 0 && i < static_cast<int>(paths.size())) choose(paths[i]);
-                    });
-                    input_col->addChild(radio_list(group, names, icons));
-                    if (now == 0 && !in_use.empty()) {
-                        input_col->addChild(std::make_shared<Spacer>(1, 8));
-                        input_col->addChild(std::make_shared<TextWidget>(fbx::xkit::trf("In use: {0}.", {fbx::xkit::tr(in_use)}), 12.0f));
-                        input_col->addChild(std::make_shared<TextWidget>(
-                            fbx::xkit::tr("A headset's microphone is used while it's connected."), textSize(TextRole::Body)));
-                    }
-                });
-        };
-        (*fetch)(0);
-    };
-
-    // Per-app stream volumes — populated from ListStreams on connect + VolumeChanged.
-    auto stream_col = std::make_shared<FlexColumn>(
-        std::vector<std::shared_ptr<Widget>>{});
-
-    auto tile_streams = std::make_shared<ListTileWidget>();
-    tile_streams
-        ->setTitle(std::make_shared<TextWidget>(fbx::xkit::tr("App Volumes"), textSize(TextRole::Subtitle)))
-        .setSubtitle(stream_col);
 
 
     // ── Network ────────────────────────────────────────────────────────────
@@ -1267,6 +1076,7 @@ int main(int argc, char** argv) {
     static settings::Advanced advanced;
     static settings::Accounts accounts;
     static settings::Multitasking multitasking;
+    static settings::Sound sound;
     const auto and_then = [](std::vector<settings::Section> a, std::vector<settings::Section> b) {
         a.insert(a.end(), b.begin(), b.end());
         return a;
@@ -1282,7 +1092,7 @@ int main(int argc, char** argv) {
         {"appearance", ICON_HALF, "Appearance", {{"Colours", {{"darkmode", tile_dark}, {"accent", tile_accent}}}, {"Font", {{"font", tile_font}}},
                                             {"Wallpaper", {{"wallpaper", tile_wallpaper}, {"", wallpaper_fit}, {"", wallpaper_btn_row}}}, advanced.rotation(), multitasking.taskbar()}},
         multitasking.page(),
-        {"sound", ICON_VOLUME, "Sound", and_then({{"", {{"volume", tile_volume}, {"", tile_mute}, {"output", tile_output}, {"microphone", tile_input}, {"", tile_streams}}}}, advanced.sound())},
+        {"sound", ICON_VOLUME, "Sound", and_then({sound.section()}, advanced.sound())},
         {"notifications", ICON_BELL, "Notifications", and_then(moved.notifications(), advanced.notifications())},
         {"power", ICON_BOLT, "Power", {{"", {{"battery", tile_battery}, {"sleep", tile_sleep}, {"sleepbattery", tile_sleep_battery}, {"lid", tile_lid}, {"leave", tile_power_btns}}},
                                   {"Speed", {{"profiles", tile_profile}, {"", tile_cpu_freq}}}, advanced.battery()}},
@@ -1421,7 +1231,6 @@ int main(int argc, char** argv) {
          brightness_slider, bt_sw, bt_device_col,
          wifi_status_label, wifi_sw, rebuild_network_list,
          vpn_status_label, vpn_sw, vpn_import_input,
-         volume_slider, mute_sw, sink_col, sink_label, stream_col, refresh_inputs, refresh_outputs,
          lock_group, lock_policy, lock_bg_group, off_group,
          profile_group, cpu_freq_label, seats_label,
          wallpaper_path_input, wallpaper_fit, wp_chooser_req, dev_capture_sw, sticks_sw,
@@ -1433,6 +1242,7 @@ int main(int argc, char** argv) {
             advanced.start(frame);
             accounts.start(frame);
             multitasking.start();
+            sound.start();
             if (open.starts_with("ask:")) { if (g_ask_open) g_ask_open(open); }
             else frame.open(open);
             if (g_load_folders) g_load_folders();
@@ -1490,82 +1300,9 @@ int main(int argc, char** argv) {
                         wallpaper_fit->setSelected(static_cast<int>(r.fit_mode_));
                 });
 
-            // ── Audio initialisation ──────────────────────────────────────────
-            // Helper: rebuild per-app stream sliders from ListStreams pages.
-            auto rebuild_streams = [stream_col](const XBusMessage& resp) {
-                AudioStreamPage pg{};
-                std::memcpy(&pg, resp.payload_, sizeof(pg));
-                if (pg.page_ == 0) stream_col->clearChildren();
-                if (pg.valid_) {
-                    const auto& s = pg.stream_;
-                    auto lbl = std::make_shared<TextWidget>(
-                        std::string(s.app_name_) + ": " +
-                        std::to_string(s.volume_) + "%", textSize(TextRole::Body));
-                    uint32_t sid = s.stream_id_;
-                    uint32_t vol = s.volume_;
-                    auto slider = std::make_shared<SliderWidget>(
-                        static_cast<float>(vol) / 100.0f, 0.0f, 1.0f,
-                        [sid](float v) {
-                            if (!g_xbus) return;
-                            AudioAppVolumeRequest req{};
-                            req.stream_id_ = sid;
-                            req.volume_    = static_cast<uint32_t>(v * 100.0f);
-                            g_xbus->Call("com.freebsdx.Audio",
-                                static_cast<uint32_t>(AudioOpcode::SetAppVolume),
-                                {reinterpret_cast<const uint8_t*>(&req), sizeof(req)},
-                                [](const XBusMessage&) {});
-                        });
-                    auto row = std::make_shared<FlexColumn>(
-                        std::vector<std::shared_ptr<Widget>>{lbl, slider});
-                    stream_col->addChild(row);
-                    // Request next page if more streams exist
-                    if (pg.has_more_ && g_xbus) {
-                        uint32_t next = pg.page_ + 1;
-                        g_xbus->Call("com.freebsdx.Audio",
-                            static_cast<uint32_t>(AudioOpcode::ListStreams),
-                            {reinterpret_cast<const uint8_t*>(&next), sizeof(next)},
-                            [stream_col](const XBusMessage& r2) {
-                                // Handled inline — single level of recursion is safe
-                                // (streams per Settings session are typically ≤ 4)
-                                AudioStreamPage pg2{};
-                                std::memcpy(&pg2, r2.payload_, sizeof(pg2));
-                                if (pg2.valid_) {
-                                    stream_col->addChild(std::make_shared<TextWidget>(
-                                        std::string(pg2.stream_.app_name_) + ": " +
-                                        std::to_string(pg2.stream_.volume_) + "%", textSize(TextRole::Body)));
-                                }
-                            });
-                    }
-                }
-                if (!pg.valid_ && pg.total_ == 0)
-                    stream_col->addChild(
-                        std::make_shared<TextWidget>(fbx::xkit::tr("No active streams"), textSize(TextRole::Body)));
-            };
-
-            // Fetch master volume and initialise slider + mute toggle.
-            g_xbus->Call("com.freebsdx.Audio",
-                static_cast<uint32_t>(AudioOpcode::GetVolume),
-                {},
-                [volume_slider, mute_sw](const XBusMessage& resp) {
-                    AudioVolumeState vs{};
-                    std::memcpy(&vs, resp.payload_, sizeof(vs));
-                    volume_slider->setValue(static_cast<float>(vs.volume_) / 100.0f);
-                    mute_sw->setValue(vs.muted_ != 0);
-                });
-
-            (*refresh_outputs)();
-            (*refresh_inputs)();
-
-            // Load page 0 of active streams.
-            g_xbus->Call("com.freebsdx.Audio",
-                static_cast<uint32_t>(AudioOpcode::ListStreams),
-                {},
-                rebuild_streams);
-
-            // Subscribe to broadcasts: VolumeChanged, VpnChanged, NetworkChanged,
+            // Subscribe to broadcasts: VpnChanged, NetworkChanged,
             // ProfileChanged, RemoteDesktop StatusChanged — all handled in one callback.
-            g_xbus->OnBroadcast([volume_slider, mute_sw, rebuild_streams, refresh_inputs, refresh_outputs,
-                                  vpn_status_label, vpn_sw,
+            g_xbus->OnBroadcast([vpn_status_label, vpn_sw,
                                   wifi_status_label, wifi_sw, rebuild_network_list,
                                   profile_group, cpu_freq_label,
                                   wallpaper_path_input, wallpaper_fit,
@@ -1575,6 +1312,7 @@ int main(int argc, char** argv) {
                 installed.heard(bcast);
                 advanced.heard(bcast);
                 accounts.heard(bcast);
+                sound.heard(bcast);
                 std::string svc(bcast.service_name_);
                 uint32_t op = bcast.opcode_;
 
@@ -1649,22 +1387,7 @@ int main(int argc, char** argv) {
                     return;
                 }
 
-                if (svc == "com.freebsdx.Audio" &&
-                        op == static_cast<uint32_t>(AudioOpcode::VolumeChanged)) {
-                    AudioVolumeState vs{};
-                    std::memcpy(&vs, bcast.payload_, sizeof(vs));
-                    volume_slider->setValue(static_cast<float>(vs.volume_) / 100.0f);
-                    mute_sw->setValue(vs.muted_ != 0);
-                    (*refresh_inputs)();   // (an input came or went, or one was chosen)
-                    (*refresh_outputs)();  // (headphones began or stopped playing, or one was chosen)
-                    if (g_xbus) {
-                        uint32_t pg0 = 0;
-                        g_xbus->Call("com.freebsdx.Audio",
-                            static_cast<uint32_t>(AudioOpcode::ListStreams),
-                            {reinterpret_cast<const uint8_t*>(&pg0), sizeof(pg0)},
-                            rebuild_streams);
-                    }
-                } else if (svc == "com.freebsdx.VPN" &&
+                if (svc == "com.freebsdx.VPN" &&
                         op == static_cast<uint32_t>(VpnOpcode::VpnChanged)) {
                     VpnStatus st{};
                     std::memcpy(&st, bcast.payload_, sizeof(st));
