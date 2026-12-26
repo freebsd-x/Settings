@@ -88,6 +88,8 @@ static void cfg_set(const char* key, const char* value) {
 // and whether it's a desktop (one of each).
 static std::function<void(uint32_t plugged, uint32_t battery)> g_sleep_now, g_off_now;
 static std::function<void(bool desktop)> g_power_rows;
+static std::function<void(const PowerProfileState&)> g_profile_now;    // the processor's power profile, as it is
+static std::function<void()> g_load_networks;                          // the last scan's networks, all of them
 
 static std::shared_ptr<Widget> radio_row(const std::shared_ptr<RadioGroupController>& group,
                                          const std::vector<std::string>& labels) {
@@ -589,10 +591,10 @@ int main(int argc, char** argv) {
             std::vector<std::shared_ptr<Widget>>{network_list_col, passphrase_row}))
         .setTrailing(scan_btn);
 
-    // Helper: build/rebuild the SSID list from a received scan page.
-    auto rebuild_network_list = [network_list_col, passphrase_row,
-                                  passphrase_input, selected_ssid]
-                                 (const WifiScanPage& pg) {
+    // Helper: a network of the last scan (each page has one) into the list; the first empties it.
+    auto add_network = [network_list_col, passphrase_row,
+                        passphrase_input, selected_ssid]
+                       (const WifiScanPage& pg) {
         if (pg.page_ == 0) network_list_col->clearChildren();
         if (pg.valid_) {
             const auto& net = pg.network_;
@@ -622,6 +624,26 @@ int main(int argc, char** argv) {
                 });
             network_list_col->addChild(ssid_btn);
         }
+    };
+    // Asked again whenever the network changes: an older answer still coming in is dropped.
+    // The last scan's results: a new scan ends with NetworkChanged too, so asking for one
+    // here would never stop.
+    g_load_networks = [add_network] {
+        static uint32_t asked = 0;
+        static std::function<void(uint32_t)> fetch;
+        fetch = [add_network, mine = ++asked](uint32_t page) {
+            WifiScanRequest req{};
+            req.page_ = page;
+            req.cached_only_ = 1;
+            settings::call("Network", NetworkOpcode::Scan, req, [add_network, mine](const XBusMessage& m) {
+                if (mine != asked) return;
+                const auto pg = settings::as<WifiScanPage>(m);
+                add_network(pg);
+                if (pg.has_more_ && pg.page_ < 63) fetch(pg.page_ + 1);
+                XApplication::requestFrame();
+            });
+        };
+        fetch(0);
     };
 
 
@@ -951,8 +973,11 @@ int main(int argc, char** argv) {
     auto profile_group = RadioGroupController::create();
     auto profile_row = radio_row(profile_group, {"Performance", "Balanced", "Power-Saver", "Emergency"});
     profile_group->select(1); // default: Balanced
-    profile_group->subscribe([](int idx) {
-        if (!g_xbus || idx < 0 || idx > 3) return;
+    // Only what's pressed here is sent. On battery the desktop saves power by itself, until it's
+    // plugged in again: shown here and sent back, it would be the user's own choice, and stay.
+    auto profile_known = std::make_shared<bool>(false);
+    profile_group->subscribe([profile_known](int idx) {
+        if (!g_xbus || !*profile_known || idx < 0 || idx > 3) return;
         PowerProfileRequest req{};
         req.profile_ = static_cast<uint32_t>(idx);
         g_xbus->Call("com.freebsdx.PowerProfile",
@@ -960,6 +985,16 @@ int main(int argc, char** argv) {
             {reinterpret_cast<const uint8_t*>(&req), sizeof(req)},
             [](const XBusMessage&) {});
     });
+
+    g_profile_now = [profile_group, profile_known, cpu_freq_label](const PowerProfileState& ps) {
+        *profile_known = false;
+        profile_group->select(static_cast<int>(ps.profile_));
+        *profile_known = true;
+        if (ps.cpu_freq_mhz_ == 0) return;
+        std::string txt = "CPU: " + std::to_string(ps.cpu_freq_mhz_) + " MHz";
+        if (ps.cpu_max_mhz_ > 0) txt += "  (max " + std::to_string(ps.cpu_max_mhz_) + " MHz)";
+        cpu_freq_label->setText(txt);
+    };
 
     auto tile_profile = std::make_shared<ListTileWidget>();
     tile_profile
@@ -1231,10 +1266,10 @@ int main(int argc, char** argv) {
     return XApplication::Run(page, "/tmp/freebsdx.sock", true, false,
         [dark_sw, accent_seg, font_show, battery_label, sleep_stepper, lid_group, nightshift_sw,
          brightness_slider, bt_sw, bt_device_col,
-         wifi_status_label, wifi_sw, rebuild_network_list,
+         wifi_status_label, wifi_sw,
          vpn_status_label, vpn_sw, vpn_import_input,
          lock_group, lock_policy, lock_bg_group, off_group,
-         profile_group, cpu_freq_label, seats_label,
+         seats_label,
          wallpaper_path_input, wallpaper_fit, wp_chooser_req, dev_capture_sw, sticks_sw,
          a11y_show, a11y_text_seg, scale_seg, open](XBusClient& xbus) {
             g_xbus = settings::g_bus = &xbus;
@@ -1306,8 +1341,7 @@ int main(int argc, char** argv) {
             // Subscribe to broadcasts: VpnChanged, NetworkChanged,
             // ProfileChanged, RemoteDesktop StatusChanged — all handled in one callback.
             g_xbus->OnBroadcast([vpn_status_label, vpn_sw,
-                                  wifi_status_label, wifi_sw, rebuild_network_list,
-                                  profile_group, cpu_freq_label,
+                                  wifi_status_label, wifi_sw,
                                   wallpaper_path_input, wallpaper_fit,
                                   wp_chooser_req, a11y_show,
                                   a11y_text_seg, scale_seg, nightshift_sw](const XBusMessage& bcast) {
@@ -1417,30 +1451,10 @@ int main(int argc, char** argv) {
                     } else {
                         wifi_status_label->setText(fbx::xkit::tr("Not connected"));
                     }
-                    if (!g_xbus) return;
-                    // The last scan's results: a new scan ends with NetworkChanged
-                    // too, so asking for one here would never stop.
-                    WifiScanRequest req{};
-                    req.cached_only_ = 1;
-                    g_xbus->Call("com.freebsdx.Network",
-                        static_cast<uint32_t>(NetworkOpcode::Scan),
-                        {reinterpret_cast<const uint8_t*>(&req), sizeof(req)},
-                        [rebuild_network_list](const XBusMessage& resp) {
-                            WifiScanPage pg{};
-                            std::memcpy(&pg, resp.payload_, sizeof(pg));
-                            rebuild_network_list(pg);
-                        });
+                    if (g_load_networks) g_load_networks();
                 } else if (svc == "com.freebsdx.PowerProfile" &&
                         op == static_cast<uint32_t>(PowerProfileOpcode::ProfileChanged)) {
-                    PowerProfileState ps{};
-                    std::memcpy(&ps, bcast.payload_, sizeof(ps));
-                    profile_group->select(static_cast<int>(ps.profile_));
-                    if (ps.cpu_freq_mhz_ > 0) {
-                        std::string txt = "CPU: " + std::to_string(ps.cpu_freq_mhz_) + " MHz";
-                        if (ps.cpu_max_mhz_ > 0)
-                            txt += "  (max " + std::to_string(ps.cpu_max_mhz_) + " MHz)";
-                        cpu_freq_label->setText(txt);
-                    }
+                    if (g_profile_now) g_profile_now(settings::as<PowerProfileState>(bcast));
                 }
             });
 
@@ -1656,17 +1670,7 @@ int main(int argc, char** argv) {
             g_xbus->Call("com.freebsdx.PowerProfile",
                 static_cast<uint32_t>(PowerProfileOpcode::GetProfile),
                 {},
-                [profile_group, cpu_freq_label](const XBusMessage& resp) {
-                    PowerProfileState ps{};
-                    std::memcpy(&ps, resp.payload_, sizeof(ps));
-                    profile_group->select(static_cast<int>(ps.profile_));
-                    if (ps.cpu_freq_mhz_ > 0) {
-                        std::string txt = "CPU: " + std::to_string(ps.cpu_freq_mhz_) + " MHz";
-                        if (ps.cpu_max_mhz_ > 0)
-                            txt += "  (max " + std::to_string(ps.cpu_max_mhz_) + " MHz)";
-                        cpu_freq_label->setText(txt);
-                    }
-                });
+                [](const XBusMessage& resp) { if (g_profile_now) g_profile_now(settings::as<PowerProfileState>(resp)); });
 
             // Fetch seat list (page 0)
             g_xbus->Call("com.freebsdx.Seat",
