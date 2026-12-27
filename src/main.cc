@@ -509,7 +509,7 @@ int main(int argc, char** argv) {
         int now = -1;
         for (uint32_t i = 0; i < std::min<uint32_t>(rate->count_, std::size(rate->rates_)); ++i) {
             if (rate->rates_[i] == rate->current_hz_) now = static_cast<int>(i);
-            names.push_back(settings::trFormat("{} Hz", rate->rates_[i]));
+            names.push_back(settings::trFormat("{0} Hz", rate->rates_[i]));
         }
         const auto set = [](uint32_t hz) {
             RefreshRateRequest req{};
@@ -522,7 +522,7 @@ int main(int argc, char** argv) {
         pick->setAccessibilityLabel(fbx::xkit::tr("Refresh rate"));
         settings::Widgets all{pick};
         if (rate->back_to_hz_) {
-            auto ask = settings::text(settings::trFormat("Keep {} Hz? If you don't, it goes back to {} Hz after {} seconds.",
+            auto ask = settings::text(settings::trFormat("Keep {0} Hz? If you don't, it goes back to {1} Hz after {2} seconds.",
                                                          rate->current_hz_, rate->back_to_hz_, kRefreshRateKeepSecs), textSize(TextRole::Body));
             ask->setWrap(true);
             all.push_back(ask);
