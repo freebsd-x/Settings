@@ -14,6 +14,7 @@ namespace {
 
 constexpr const char* kPackages = "/usr/local/share/licenses";
 constexpr const char* kOurs = "/usr/local/share/freebsdx/licenses";
+constexpr const char* kFfmpeg = "/usr/local/lib/freebsdx/ffmpeg/licence";
 
 bool there(const std::string& path) {
     std::error_code e;
@@ -48,8 +49,12 @@ Section Licences::section() {
     if (there(mit)) ours->addChild(button(tr("FreeBSD-X's licence"), tr("Read FreeBSD-X's licence"), reads("LICENSE", tr("FreeBSD-X's licence"))));
     if (there(others)) ours->addChild(button(tr("Parts from others in it"), tr("Read about the parts from others in FreeBSD-X"), reads("third-party.txt", tr("Parts from others in it"))));
     ours_->setCrossAxisAlignment(CrossAxisAlignment::Stretch);
-    auto words = text("FreeBSD-X's own source code is under the MIT licence. Its programs are built with FFmpeg, "
-                      "so as finished programs they are under the GNU General Public License, version 3 or later.", textSize(TextRole::Body));
+    // With an FFmpeg of our own (packaging/mkffmpeg.sh) there's nothing under the GPL in it.
+    auto words = text(there(std::string(kFfmpeg) + "/COPYING.LGPLv2.1")
+                          ? "FreeBSD-X's own source code is under the MIT licence. Its programs use FFmpeg, which is under the GNU Lesser General Public "
+                            "License, version 2.1 or later: that, and how it was made, are in /usr/local/lib/freebsdx/ffmpeg/licence."
+                          : "FreeBSD-X's own source code is under the MIT licence. Its programs are built with FFmpeg, "
+                            "so as finished programs they are under the GNU General Public License, version 3 or later.", textSize(TextRole::Body));
     words->setWrap(true);                        // (a long sentence, in a column: it has the card's width)
     auto about = column({words, ours, ours_});
 
