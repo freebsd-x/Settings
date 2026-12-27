@@ -456,8 +456,10 @@ std::vector<Section> Advanced::network() {
                         button(paused ? "Go On" : "Pause", [r, paused] { call("FileSync", paused ? FileSyncOpcode::ResumeJob : FileSyncOpcode::PauseJob, r); }, fbx::xkit::trf(paused ? "Go on with {0}" : "Pause {0}", {str(e.name_)}))));
         });
     });
+    auto nfs = text("This is for NFS. Folders shared by Windows or a network disk are opened in Files, with \"Shared folder…\" at the side.", textSize(TextRole::Body));
+    nfs->setWrap(true);                          // (a long sentence, in a column: it has the card's width)
     return {{"Networks It Knows", {{"savedwifi", lists_["savedwifi"].rows}}},
-            {"Other Computers", {{"shares", shares}, {"", choice("Connect a shared folder", column({text("This is for NFS. Folders shared by Windows or a network disk are opened in Files, with \"Shared folder…\" at the side.", textSize(TextRole::Body)),
+            {"Other Computers", {{"shares", shares}, {"", choice("Connect a shared folder", column({nfs,
                                                                                                             line({host, share}), line({at}), line({mount})}))}, {"sync", sync}}}};
 }
 
