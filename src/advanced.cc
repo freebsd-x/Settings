@@ -429,18 +429,14 @@ std::vector<Section> Advanced::network() {
                                                     [name] { SavedWifiForgetRequest r{}; put(r.ssid_, name); call("SavedWifi", SavedWifiOpcode::ForgetNetwork, r); }), fbx::xkit::trf("Forget {0}", {name})), on})));
         });
     }, true);
-    auto kind = std::make_shared<SegmentedControlWidget>(std::vector<std::string>{fbx::xkit::tr("Windows (SMB)"), fbx::xkit::tr("NFS")}, 0, nullptr, 130.0f);
-    auto host = field("Computer, as nas.local", 190), share = field("Folder on it", 170), user = field("User name", 150), password = field("Password", 150), at = field("Where to show it, as /mnt/nas", 220);
-    password->setPasswordMode(true);
+    auto kind = std::make_shared<SegmentedControlWidget>(std::vector<std::string>{fbx::xkit::tr("NFS"), fbx::xkit::tr("Old Windows (SMB1)")}, 0, nullptr, 170.0f);
+    auto host = field("Computer, as nas.local", 190), share = field("Folder on it", 170), user = field("User name", 150), at = field("Where to show it, as /mnt/nas", 220);
     auto mount = button("Connect", [=] {
         if (host->text().empty() || share->text().empty() || at->text().empty()) { Dialog::alert("It isn't connected", "It needs the computer, the folder on it, and where to show it."); return; }
-        if (password->text().size() >= sizeof(NetworkShareMountRequest{}.password_)) { Dialog::alert("It isn't connected", "The password is too long: 27 letters at most."); return; }
         NetworkShareMountRequest r{};
         if (!fits(r.host_, host->text()) || !fits(r.share_, share->text()) || !fits(r.mountpoint_, at->text()) || !fits(r.user_, user->text())) return;
-        put(r.password_, password->text());
-        r.protocol_ = kind->selected() == 1 ? 1 : 0;
+        r.protocol_ = kind->selected() == 0 ? 1 : 0;           // (1: NFS)
         call("NetworkShare", NetworkShareMountOpcode::Mount, r);
-        password->setText(fbx::xkit::tr(""));
     }, "Connect the shared folder");
     auto shares = listed("shares", "Shared folders", "Folders of other computers, connected to this one", "None.", [this] {
         pages<NetworkShareMountPage>("shares", "NetworkShare", NetworkShareMountOpcode::ListShares, [](const NetworkShareMountPage& p, List& l) {
@@ -462,7 +458,8 @@ std::vector<Section> Advanced::network() {
         });
     });
     return {{"Networks It Knows", {{"savedwifi", lists_["savedwifi"].rows}}},
-            {"Other Computers", {{"shares", shares}, {"", choice("Connect a shared folder", column({kind, line({host, share}), line({user, password}), line({at, mount})}))}, {"sync", sync}}}};
+            {"Other Computers", {{"shares", shares}, {"", choice("Connect a shared folder", column({kind, text("SMB1 is only for old devices, and folders without a password: Windows today has it off.", textSize(TextRole::Body)),
+                                                                                                            line({host, share}), line({user, at}), line({mount})}))}, {"sync", sync}}}};
 }
 
 Section Advanced::display() {
