@@ -77,16 +77,28 @@ Section Afresh::section() {
     kept_ = text("", textSize(TextRole::Body));
     auto old = tile("My old settings", "", press("Put Back…", [this] { open(back_, true); }));
     old->setSubtitle(kept_);
+    const auto show = [this](bool on) { leave_->setVisibility(on); XApplication::requestFrame(); };
+    leave_ = column({words("The computer restarts and Recovery opens. Nothing is changed until you choose something there."),
+                     line({press("Restart Now", [show] { show(false); call("Power", PowerOpcode::RebootRecovery); }), press("Cancel", [show] { show(false); })})}, 10);
+    leave_->setMargin(0, 16, 12, 16);
+    leave_->setVisibility(false);
     return {"Starting Afresh", {
         {"resetsettings", column({tile("Reset my settings", "Your desktop and apps as they were at first. Your files and everything you made stay.",
                                        press("Reset…", [this] { open(reset_, true); })), reset_.box})},
         {"putback", column({old, back_.box})},
+        {"recovery", column({tile("Recovery", "Repair this computer, reset it and keep your files, or remove everything.",
+                                  press("Open Recovery…", [show] { show(true); })), leave_})},
     }};
 }
 
 void Afresh::start(Frame& frame) {
     frame_ = &frame;
     frame.hide("putback", true);
+    frame.hide("recovery", true);
+    call("Power", PowerOpcode::GetPowerState, 0u, [this](const XBusMessage& m) {
+        frame_->hide("recovery", as<PowerState>(m).recovery_ == 0);
+        XApplication::requestFrame();
+    });
     send(Ask);
 }
 
