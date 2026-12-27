@@ -845,7 +845,7 @@ int main(int argc, char** argv) {
         .setSubtitle(std::make_shared<FlexColumn>(std::vector<std::shared_ptr<Widget>>{
             reset_note, std::make_shared<Spacer>(1, 8), reset_btn, reset_row}));
 
-    // The folders the players may read: which, and taking them back.
+    // The folders the players may read, and the one Code works in: which, and taking them back.
     auto folder_col = std::make_shared<FlexColumn>();
     g_load_folders = [folder_col]() {
         folder_col->clearChildren();
@@ -856,8 +856,8 @@ int main(int argc, char** argv) {
             if (mine != asked) return;
             none->setVisibility(false);
             const std::string app = e.app_;
-            const std::string name = app == "musicplayer" ? fbx::xkit::tr("Music Player") : app == "videoplayer" ? fbx::xkit::tr("Video Player") : app == "imageviewer" ? fbx::xkit::tr("Image Viewer") : app;
-            auto text = std::make_shared<TextWidget>(fbx::xkit::trf("{0} may read {1}", {name, e.folder_}), textSize(TextRole::Body));
+            const std::string name = app == "musicplayer" ? fbx::xkit::tr("Music Player") : app == "videoplayer" ? fbx::xkit::tr("Video Player") : app == "imageviewer" ? fbx::xkit::tr("Image Viewer") : app == "code" ? fbx::xkit::tr("Code") : app;
+            auto text = std::make_shared<TextWidget>(fbx::xkit::trf(app == "code" ? "{0} may read and change {1}" : "{0} may read {1}", {name, e.folder_}), textSize(TextRole::Body));
             auto stop = std::make_shared<ButtonWidget>(fbx::xkit::tr("Take Back"), [app]() {
                 if (!g_xbus) return;
                 MediaFolderEntry r{};
@@ -874,7 +874,7 @@ int main(int argc, char** argv) {
         });
     };
     auto tile_folders = std::make_shared<ListTileWidget>();
-    tile_folders->setTitle(std::make_shared<TextWidget>(fbx::xkit::tr("Folders Apps May Read"), textSize(TextRole::Subtitle))).setSubtitle(folder_col);
+    tile_folders->setTitle(std::make_shared<TextWidget>(fbx::xkit::tr("Folders Apps May Use"), textSize(TextRole::Subtitle))).setSubtitle(folder_col);
 
 
     // ── Developer access ───────────────────────────────────────────────────
