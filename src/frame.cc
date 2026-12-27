@@ -4,6 +4,7 @@
 #include "xkit/application.h"
 #include "xkit/translator.h"
 #include <algorithm>
+#include <cmath>
 #include "shared/icons.h"
 
 namespace settings {
@@ -132,7 +133,7 @@ void Frame::go(size_t page, const std::string& row) {
     reveal_ = row;
     below_ = -1;                                    // (not brought there yet)
     wait_ = 2;                                      // (laid out in the next frame, scrolled after)
-    held_ = std::chrono::steady_clock::now() + std::chrono::seconds(2);
+    held_ = std::chrono::steady_clock::now() + std::chrono::seconds(10);
     if (other) scroll_->scrollToTop();
     arrange();
     list();
@@ -236,16 +237,20 @@ void Frame::frame() {
     }
     if (wait_ > 0) --wait_;
     if (!reveal_.empty() && wait_ == 0) {
-        // Less below than before: somebody scrolls down, and is left alone. More: a list has
+        // Scrolled: somebody did that, and is left alone (a page that got shorter than where it
+        // was is at its end, and nobody did). Longer or shorter, and not scrolled: a list has
         // come in (the installed apps), and what was asked for would be pushed out of view.
-        const float below = scroll_->below();
-        const bool first = below_ < 0;
+        const float below = scroll_->below(), above = scroll_->above();
+        const bool first = below_ < 0, shorter = above < above_ && below < 1;
         if (std::chrono::steady_clock::now() >= held_ && !first) reveal_.clear();
-        else if (!first && below < below_ - 1) reveal_.clear();
-        else if (first || below > below_ + 1) {
+        else if (!first && std::abs(above - above_) > 1 && !shorter) reveal_.clear();
+        else if (first || shorter || std::abs(below - below_) > 1) {
             for (const auto& s : pages_[page_].sections) for (const auto& r : s.rows) if (r.id == reveal_) (void)XApplication::scrollTo(r.widget);
             below_ = scroll_->below();
+            above_ = scroll_->above();
         }
+        // (Seen in the frame after the one it's laid out in, and nothing else may ask for that.)
+        if (!reveal_.empty()) XApplication::wakeIn(100);
     }
     if (wait_ > 0) XApplication::requestFrame();
 }
