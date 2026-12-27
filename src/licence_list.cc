@@ -2,6 +2,10 @@
 #include <algorithm>
 #include <cctype>
 #include <filesystem>
+#include <cerrno>
+#include <fcntl.h>
+#include <sys/capsicum.h>
+#include <unistd.h>
 #include <system_error>
 
 namespace settings {
@@ -58,6 +62,46 @@ std::vector<size_t> licencesLike(const std::vector<LicencePart>& all, std::strin
     std::vector<size_t> out;
     for (size_t i = 0; i < all.size(); ++i)
         if (want.empty() || lower(all[i].name).find(want) != std::string::npos || lower(all[i].licences).find(want) != std::string::npos) out.push_back(i);
+    return out;
+}
+
+int openLicences(const char* folder) {
+    const int fd = ::open(folder, O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+    if (fd < 0) return -1;
+    cap_rights_t rights;
+    cap_rights_init(&rights, CAP_LOOKUP, CAP_READ, CAP_FSTAT);
+    if (cap_rights_limit(fd, &rights) != 0 && errno != ENOSYS) { ::close(fd); return -1; }
+    return fd;
+}
+
+std::string licenceText(int folder, const std::string& file) {
+    const int fd = folder < 0 ? -1 : ::openat(folder, file.c_str(), O_RDONLY | O_CLOEXEC | O_NONBLOCK);
+    if (fd < 0) return "";
+    std::string in(size_t{1} << 20, '\0');
+    size_t got = 0;
+    for (ssize_t n; got < in.size() && (n = ::read(fd, in.data() + got, in.size() - got)) > 0;) got += static_cast<size_t>(n);
+    ::close(fd);
+    in.resize(got);
+    // How long the UTF-8 letter at `i` is; 0: it isn't one.
+    const auto letter = [&in](size_t i) -> size_t {
+        const auto c = static_cast<unsigned char>(in[i]);
+        const size_t n = c < 0x80 ? 1 : c >= 0xC2 && c < 0xE0 ? 2 : c >= 0xE0 && c < 0xF0 ? 3 : c >= 0xF0 && c < 0xF5 ? 4 : 0;
+        if (!n || i + n > in.size()) return 0;
+        for (size_t k = 1; k < n; ++k)
+            if ((static_cast<unsigned char>(in[i + k]) & 0xC0) != 0x80) return 0;
+        return n;
+    };
+    std::string out;
+    out.reserve(in.size());
+    for (size_t i = in.starts_with("\xEF\xBB\xBF") ? 3 : 0; i < in.size();) {
+        const auto c = static_cast<unsigned char>(in[i]);
+        const size_t n = letter(i);
+        if (c == '\f') out += '\n';
+        else if (c == '\r') { if (i + 1 >= in.size() || in[i + 1] != '\n') out += '\n'; }
+        else if (n > 1 || (n == 1 && (c >= 32 || c == '\n' || c == '\t'))) out.append(in, i, n);
+        else if (n == 0 && c >= 0xA0) { out += static_cast<char>(0xC0 | c >> 6); out += static_cast<char>(0x80 | (c & 63)); }
+        i += std::max<size_t>(1, n);
+    }
     return out;
 }
 

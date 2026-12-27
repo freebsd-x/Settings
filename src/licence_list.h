@@ -21,4 +21,11 @@ struct LicencePart {
 // Those with what was typed in their name or their licences ("font", "gpl"), as places in `all`.
 [[nodiscard]] std::vector<size_t> licencesLike(const std::vector<LicencePart>& all, std::string_view typed);
 
+// A licence's text to show, a megabyte of it at most. Older ones aren't in UTF-8 (a name's
+// accent in Latin-1) and have a printer's page breaks. "" for one that can't be read.
+// `file` is in `folder`, opened before the sandbox: no path can be opened from inside it.
+[[nodiscard]] std::string licenceText(int folder, const std::string& file);
+// The folder, for reading only what's in it; -1: there's none.
+[[nodiscard]] int openLicences(const char* folder);
+
 }  // namespace settings

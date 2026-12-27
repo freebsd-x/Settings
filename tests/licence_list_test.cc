@@ -72,3 +72,25 @@ TEST(Licences, FindsByNameOrLicence) {
     EXPECT_EQ(licencesLike(parts, "mit"), (std::vector<size_t>{0}));
     EXPECT_TRUE(licencesLike(parts, "nothing like it").empty());
 }
+
+TEST(Licences, TextsAreMadeReadable) {
+    Folder f;
+    fs::create_directories(f.at / "a-1");
+    const int folder = openLicences(f.at.c_str());
+    ASSERT_GE(folder, 0);
+    const auto shown = [&](const std::string& bytes) {
+        std::ofstream(f.at / "a-1" / "T", std::ios::binary) << bytes;
+        return licenceText(folder, "a-1/T");
+    };
+    EXPECT_EQ(shown("Plain\tand\nsimple\n"), "Plain\tand\nsimple\n");
+    EXPECT_EQ(shown("\xEF\xBB\xBFone\r\ntwo\rthree\f"), "one\ntwo\nthree\n");
+    EXPECT_EQ(shown("Niels M\xC3\xB6ller, \xEC\xA0\x95"), "Niels M\xC3\xB6ller, \xEC\xA0\x95");
+    EXPECT_EQ(shown("Niels M\xF6ller \xA9"), "Niels M\xC3\xB6ller \xC2\xA9");   // Latin-1
+    EXPECT_EQ(shown(std::string("a\0\x1B\x80z", 5)), "az");
+    EXPECT_EQ(shown(std::string(3 << 20, 'x')).size(), size_t{1} << 20);
+    EXPECT_EQ(licenceText(folder, "none"), "");
+    EXPECT_EQ(licenceText(-1, "a-1/T"), "");
+    EXPECT_EQ(licenceText(folder, "a-1"), "");                    // (a folder)
+    ::close(folder);
+    EXPECT_EQ(openLicences("/nonexistent/licences"), -1);
+}
