@@ -592,6 +592,7 @@ int main(int argc, char** argv) {
     // Network list — populated by Scan; rebuilt on NetworkChanged broadcast.
     auto network_list_col = std::make_shared<FlexColumn>(
         std::vector<std::shared_ptr<Widget>>{});
+    network_list_col->setArrowKeys(true);
 
     // Passphrase entry for secured networks (hidden until user taps a secured SSID).
     auto passphrase_input = std::make_shared<TextInputWidget>("");
@@ -667,6 +668,7 @@ int main(int argc, char** argv) {
                     }
                     // Show passphrase row for secured networks
                 });
+            ssid_btn->setKey(net.ssid_);
             network_list_col->addChild(ssid_btn);
         }
     };
