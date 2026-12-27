@@ -124,6 +124,12 @@ static std::string os_release() {
 // What the primary output can do (the pages' to know).
 static std::function<void(const DisplayOutputInfo&)> g_screen;
 
+// The primary screen's refresh rate, and those it has (a reply, or the broadcast of a change).
+static std::function<void(const XBusMessage&)> g_rate_now;
+static void ask_rate() {
+    settings::call("RefreshRate", RefreshRateOpcode::GetRate, 0u, [](const XBusMessage& m) { if (g_rate_now) g_rate_now(m); });
+}
+
 // The primary output's scale, from the list of outputs (its reply, or the
 // broadcast of a change). One that isn't offered here (3×) selects none.
 static void show_scale(SegmentedControlWidget& seg, const XBusMessage& m) {
@@ -495,6 +501,41 @@ int main(int argc, char** argv) {
     tile_scale
         ->setTitle(std::make_shared<TextWidget>(fbx::xkit::tr("Display Scale (HiDPI)"), textSize(TextRole::Subtitle)))
         .setSubtitle(scale_seg);
+
+    // How often the screen is drawn: only where it can be more than 60 times a second.
+    auto rate = std::make_shared<RefreshRateState>();
+    auto rate_box = std::make_shared<settings::Part>([rate]() -> settings::W {
+        std::vector<std::string> names;
+        int now = -1;
+        for (uint32_t i = 0; i < std::min<uint32_t>(rate->count_, std::size(rate->rates_)); ++i) {
+            if (rate->rates_[i] == rate->current_hz_) now = static_cast<int>(i);
+            names.push_back(settings::trFormat("{} Hz", rate->rates_[i]));
+        }
+        const auto set = [](uint32_t hz) {
+            RefreshRateRequest req{};
+            req.hz_ = hz;
+            settings::call("RefreshRate", RefreshRateOpcode::SetRate, req, [](const XBusMessage& m) { if (g_rate_now) g_rate_now(m); });
+        };
+        auto pick = std::make_shared<DropdownWidget>(names, now, [rate, set](int i) {
+            if (i >= 0 && i < static_cast<int>(rate->count_)) set(rate->rates_[i]);
+        });
+        pick->setAccessibilityLabel(fbx::xkit::tr("Refresh rate"));
+        settings::Widgets all{pick};
+        if (rate->back_to_hz_) {
+            auto ask = settings::text(settings::trFormat("Keep {} Hz? If you don't, it goes back to {} Hz after {} seconds.",
+                                                         rate->current_hz_, rate->back_to_hz_, kRefreshRateKeepSecs), textSize(TextRole::Body));
+            ask->setWrap(true);
+            all.push_back(ask);
+            auto keep = std::make_shared<ButtonWidget>(fbx::xkit::tr("Keep"), [] {
+                settings::call("RefreshRate", RefreshRateOpcode::KeepRate, 0u, [](const XBusMessage& m) { if (g_rate_now) g_rate_now(m); });
+            });
+            auto back = std::make_shared<ButtonWidget>(fbx::xkit::tr("Go back"), [set, hz = rate->back_to_hz_] { set(hz); });
+            all.push_back(settings::line({keep, back}));
+        }
+        return settings::column(std::move(all), 8);
+    });
+    auto tile_rate = settings::choice("Refresh rate", settings::column({
+        settings::text("Faster is smoother, and uses more power", textSize(TextRole::Body)), rate_box}, 8));
 
     auto vrr_sw = std::make_shared<SwitchWidget>(false, [](bool v) {
         if (!g_xbus) return;
@@ -1139,7 +1180,7 @@ int main(int argc, char** argv) {
     static settings::Frame frame({
         {"network", ICON_NETWORK, "Network", and_then({{"Wi-Fi", {{"wifi", tile_wifi}, {"", tile_networks}}}, {"VPN", {{"vpn", tile_vpn}, {"", tile_vpn_import}}}}, advanced.network())},
         {"bluetooth", ICON_HEADPHONES, "Bluetooth", {{"", {{"", tile_bt}, {"", tile_bt_scan}}}}},
-        {"display", ICON_MONITOR, "Display", {{"", {{"brightness", tile_brightness}, {"nightshift", tile_nightshift}, {"scale", tile_scale}, {"vrr", tile_vrr}, {"hdr", tile_hdr}}}, advanced.display()}},
+        {"display", ICON_MONITOR, "Display", {{"", {{"brightness", tile_brightness}, {"nightshift", tile_nightshift}, {"scale", tile_scale}, {"refresh", tile_rate}, {"vrr", tile_vrr}, {"hdr", tile_hdr}}}, advanced.display()}},
         {"appearance", ICON_HALF, "Appearance", {{"Colours", {{"darkmode", tile_dark}, {"accent", tile_accent}}}, {"Font", {{"font", tile_font}}},
                                             {"Wallpaper", {{"wallpaper", tile_wallpaper}, {"", wallpaper_fit}, {"", wallpaper_btn_row}}}, advanced.rotation(), multitasking.taskbar()}},
         multitasking.page(),
@@ -1182,6 +1223,14 @@ int main(int argc, char** argv) {
         vrr_sw->setValue(o.vrr_enabled_ != 0);
         hdr_sw->setValue(o.hdr_enabled_ != 0);
     };
+    g_rate_now = [rate, rate_box](const XBusMessage& m) {
+        *rate = settings::as<RefreshRateState>(m);
+        const uint32_t n = std::min<uint32_t>(rate->count_, std::size(rate->rates_));
+        frame.hide("refresh", n < 2 || rate->rates_[n - 1] <= 60);
+        rate_box->rebuild();
+        XApplication::requestFrame();
+    };
+    frame.hide("refresh", true);
     frame.hide("vrr", true);                            // (until it's known)
     frame.hide("hdr", true);
     // ── Asked from another app (the Assistant): "ask:dark=1" ────────────────
@@ -1320,6 +1369,8 @@ int main(int argc, char** argv) {
                 static_cast<uint32_t>(DisplayOpcode::QueryOutputs), {},
                 [scale_seg](const XBusMessage& m) { show_scale(*scale_seg, m); });
 
+            ask_rate();
+
             // ── Accessibility: as it's set ────────────────────────────────────
             g_xbus->Call("com.freebsdx.A11yPanel",
                 static_cast<uint32_t>(AccessibilityPanelOpcode::GetSettings), {},
@@ -1420,6 +1471,11 @@ int main(int argc, char** argv) {
                 if (svc == "com.freebsdx.Display" &&
                         op == static_cast<uint32_t>(DisplayOpcode::OutputChanged)) {
                     show_scale(*scale_seg, bcast);
+                    ask_rate();                          // (another screen, with other rates)
+                    return;
+                }
+                if (settings::is(bcast, "RefreshRate", RefreshRateOpcode::RateChanged)) {
+                    if (g_rate_now) g_rate_now(bcast);
                     return;
                 }
 
