@@ -14,6 +14,7 @@ namespace {
 
 constexpr const char* kPackages = "/usr/local/share/licenses";
 constexpr const char* kOurs = "/usr/local/share/freebsdx/licenses";
+constexpr const char* kBuilt = "/usr/local/lib/freebsdx";         // others' programs, built for FreeBSD-X
 constexpr const char* kFfmpeg = "/usr/local/lib/freebsdx/ffmpeg/licence";
 
 bool there(const std::string& path) {
@@ -59,6 +60,13 @@ Section Licences::section() {
     auto about = column({words, ours, ours_});
 
     parts_ = licenceParts(kPackages);
+    if (built_ < 0) built_ = openLicences(kBuilt);
+    for (LicencePart p : {ownPart(kBuilt, "ffmpeg", "LGPL21+"), ownPart(kBuilt, "llama", "MIT")}) {
+        if (p.texts.empty()) continue;
+        p.name = trf("{0} (FreeBSD-X's own)", {p.name == "llama" ? "llama.cpp" : p.name});
+        parts_.push_back(std::move(p));
+    }
+    inOrder(parts_);
     field_ = std::make_shared<TextInputWidget>();
     boxed(*field_);
     field_->setPlaceholder(tr("Find a part or a licence"));
@@ -118,8 +126,9 @@ void Licences::choose(size_t found) {
     auto texts = line({});
     auto shown = std::make_shared<FlexColumn>();
     shown->setCrossAxisAlignment(CrossAxisAlignment::Stretch);
-    const auto reads = [shown, all = packages_, folder = p.folder.substr(p.folder.rfind('/') + 1), name = p.name](const std::string& t) {
-        showText(*shown, all, kPackages, folder + "/" + t, name + " · " + t, 340);
+    const char* root = p.own ? kBuilt : kPackages;
+    const auto reads = [shown, all = p.own ? built_ : packages_, root, folder = p.folder.substr(std::string_view(root).size() + 1), name = p.name](const std::string& t) {
+        showText(*shown, all, root, folder + "/" + t, name + " · " + t, 340);
     };
     // (One licence needs no choosing.)
     if (p.texts.size() > 1)

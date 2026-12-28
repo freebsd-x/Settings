@@ -45,6 +45,32 @@ TEST(Licences, ReadsTheFolders) {
     EXPECT_EQ(parts[3].version, "2.004");
 }
 
+TEST(Licences, ProgramsBuiltForFreeBSDX) {
+    Folder f;
+    for (const char* file : {"LICENSE-jsonhpp", "LICENSE", "SOURCE", "mkllama.sh"}) f.put("llama/licence", file);
+    std::ofstream(f.at / "llama/licence/SOURCE") << "llama.cpp-b10975.tar.gz 6491ac https://example.org/b10975.tar.gz\n";
+    const LicencePart p = ownPart(f.at.string(), "llama", "MIT");
+    EXPECT_TRUE(p.own);
+    EXPECT_EQ(p.version, "b10975");
+    EXPECT_EQ(p.licences, "MIT");
+    EXPECT_EQ(p.texts, (std::vector<std::string>{"LICENSE", "LICENSE-jsonhpp"}));   // (not how it was made)
+    const int in = openLicences(f.at.string().c_str());
+    EXPECT_EQ(licenceText(in, "llama/licence/LICENSE"), "text of LICENSE\n");       // (as the page asks for it)
+    ::close(in);
+    const LicencePart none = ownPart(f.at.string(), "ffmpeg", "LGPL21+");
+    EXPECT_TRUE(none.texts.empty());
+    EXPECT_EQ(none.version, "");
+    std::ofstream(f.at / "llama/licence/SOURCE") << "odd";                          // (no version in it)
+    EXPECT_EQ(ownPart(f.at.string(), "llama", "MIT").version, "");
+    std::vector<LicencePart> all(2);
+    all[0].name = "wayland";
+    all[1].name = "Imath";
+    all.push_back(p);
+    inOrder(all);
+    EXPECT_EQ(all[0].name, "Imath");
+    EXPECT_EQ(all[1].name, "llama");
+}
+
 TEST(Licences, NoFolderIsNoParts) {
     EXPECT_TRUE(licenceParts("/nonexistent/licences/of/nothing").empty());
 }

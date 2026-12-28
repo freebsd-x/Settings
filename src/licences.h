@@ -17,7 +17,7 @@ private:
     // The text in `where`, in place of what was there, with a button for the Text Editor.
     static void showText(FlexColumn& where, int folder, const std::string& root, const std::string& file, const std::string& says, float high);
 
-    int packages_ = -1, own_ = -1;               // the folders, open since before the sandbox
+    int packages_ = -1, own_ = -1, built_ = -1;               // the folders, open since before the sandbox
     std::vector<LicencePart> parts_;
     std::vector<size_t> found_;
     std::shared_ptr<TextInputWidget> field_;

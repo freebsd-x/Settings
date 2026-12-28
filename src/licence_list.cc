@@ -4,6 +4,7 @@
 #include <filesystem>
 #include <cerrno>
 #include <fcntl.h>
+#include <fstream>
 #include <sys/capsicum.h>
 #include <unistd.h>
 #include <system_error>
@@ -18,7 +19,32 @@ std::string lower(std::string_view s) {
     return out;
 }
 
+// In order of their names, whatever the case.
+bool before(const LicencePart& a, const LicencePart& b) {
+    const std::string x = lower(a.name), y = lower(b.name);
+    return x != y ? x < y : a.version < b.version;
+}
+
 }  // namespace
+
+LicencePart ownPart(const std::string& root, const std::string& name, const std::string& licences) {
+    namespace fs = std::filesystem;
+    LicencePart p{.name = name, .version = "", .folder = root + "/" + name + "/licence", .texts = {}, .licences = licences, .own = true};
+    std::error_code e;
+    for (fs::directory_iterator f(p.folder, e), none; !e && f != none; f.increment(e)) {
+        const std::string file = f->path().filename().string();
+        std::error_code is;
+        if (file != "SOURCE" && !file.ends_with(".sh") && !file.starts_with('.') && f->is_regular_file(is)) p.texts.push_back(file);
+    }
+    std::sort(p.texts.begin(), p.texts.end());
+    std::string archive;
+    std::ifstream(p.folder + "/SOURCE") >> archive;
+    if (const size_t end = archive.rfind(".tar."), dash = archive.rfind('-', end); end != std::string::npos && dash != std::string::npos)
+        p.version = archive.substr(dash + 1, end - dash - 1);
+    return p;
+}
+
+void inOrder(std::vector<LicencePart>& parts) { std::sort(parts.begin(), parts.end(), before); }
 
 std::vector<LicencePart> licenceParts(const std::string& root) {
     namespace fs = std::filesystem;
@@ -50,10 +76,7 @@ std::vector<LicencePart> licenceParts(const std::string& root) {
         for (const std::string& t : p.texts) p.licences += (p.licences.empty() ? "" : ", ") + t;
         if (!p.texts.empty()) out.push_back(std::move(p));
     }
-    std::sort(out.begin(), out.end(), [](const LicencePart& a, const LicencePart& b) {
-        const std::string x = lower(a.name), y = lower(b.name);
-        return x != y ? x < y : a.version < b.version;
-    });
+    inOrder(out);
     return out;
 }
 
