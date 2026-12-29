@@ -74,7 +74,8 @@ private:
     std::shared_ptr<SegmentedControlWidget> filter_kind_;
     std::shared_ptr<SliderWidget> filter_much_, balance_, key_light_much_;
     std::shared_ptr<StepperWidget> clear_under_;
-    std::shared_ptr<TextWidget> remote_says_, clear_says_;
+    std::shared_ptr<TextWidget> remote_says_, clear_says_, remote_print_a_, remote_print_b_;
+    std::shared_ptr<SwitchWidget> remote_encrypt_;
     bool remote_password_ = false;
 
     std::shared_ptr<SwitchWidget> sounds_, gestures_, restore_, look_daily_, location_, rotate_;

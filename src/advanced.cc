@@ -751,7 +751,15 @@ std::vector<Section> Advanced::remote() {
     }, "Set the password for remote desktop");
     auto t = std::make_shared<ListTileWidget>();
     t->setTitle(text("Use this computer from another (VNC)", textSize(TextRole::Subtitle))).setSubtitle(remote_says_).setTrailing(remote_);
-    return {{"", {{"remotedesktop", t}, {"remotepassword", choice("Password", column({text("Only its first 8 letters count: that's how VNC is", textSize(TextRole::Body)), line({password, set})}))}}}};
+    remote_encrypt_ = std::make_shared<SwitchWidget>(false, [](bool on) { call("RemoteDesktop", RemoteDesktopOpcode::SetEncrypted, on ? 1u : 0u); });
+    remote_encrypt_->setAccessibilityLabel(fbx::xkit::tr("Require encryption"));
+    auto e = std::make_shared<ListTileWidget>();
+    e->setTitle(text("Require encryption", textSize(TextRole::Subtitle))).setSubtitle(text("When on, only apps that encrypt the connection can connect", textSize(TextRole::Body))).setTrailing(remote_encrypt_);
+    remote_print_a_ = text("", textSize(TextRole::Body));
+    remote_print_b_ = text("", textSize(TextRole::Body));
+    return {{"", {{"remotedesktop", t}, {"remotepassword", choice("Password", column({text("Only its first 8 letters count: that's how VNC is", textSize(TextRole::Body)), line({password, set})}))},
+                  {"remoteencrypt", e},
+                  {"remoteprint", choice("Certificate fingerprint", column({text("An app that encrypts shows this the first time it connects. Check that it is the same.", textSize(TextRole::Body)), remote_print_a_, remote_print_b_}))}}}};
 }
 
 Section Advanced::keyLight() {
@@ -889,6 +897,16 @@ void Advanced::heard(const XBusMessage& m) {
         const auto s = as<RemoteDesktopStatus>(m);
         remote_password_ = s.password_set_ != 0;
         remote_->setValue(s.running_ != 0);
+        remote_encrypt_->setValue(s.encrypted_only_ != 0);
+        // (Sixteen of its thirty-two bytes a line.)
+        const std::string print(s.fingerprint_, ::strnlen(s.fingerprint_, sizeof(s.fingerprint_)));
+        if (print.size() == 95) {
+            remote_print_a_->setText(print.substr(0, 47));
+            remote_print_b_->setText(print.substr(48));
+        } else {
+            remote_print_a_->setText(fbx::xkit::tr("Shown once Remote Desktop is turned on"));
+            remote_print_b_->setText("");
+        }
         remote_says_->setText(s.running_ ? trFormat("On, at port {}. Connected now: {}", s.port_, s.client_count_) : fbx::xkit::tr(remote_password_ ? "Off" : "Off. It needs a password first"));
     } else if (from == "KeyboardBacklight" && (op(KeyboardBacklightOpcode::GetState) || op(KeyboardBacklightOpcode::StateChanged))) {
         const auto s = as<KeyboardBacklightState>(m);
