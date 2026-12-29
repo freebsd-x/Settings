@@ -39,7 +39,11 @@ Section Multitasking::taskbar() {
     auto on = std::make_shared<SwitchWidget>(true, [](bool v) { set("taskbar.weather", v); });
     on->setAccessibilityLabel(fbx::xkit::tr("Weather and widgets button on the taskbar"));
     switches_.push_back({"taskbar.weather", on});
-    return {"Taskbar", {{"taskbarweather", tile("Weather and widgets", "The weather at the left of the taskbar; choose it, or press Super+W, for the widgets board", on)}}};
+    auto all = std::make_shared<SwitchWidget>(true, [](bool v) { set("taskbar.all_screens", v); });
+    all->setAccessibilityLabel(fbx::xkit::tr("Show the taskbar on all screens"));
+    switches_.push_back({"taskbar.all_screens", all});
+    return {"Taskbar", {{"taskbarweather", tile("Weather and widgets", "The weather at the left of the taskbar; choose it, or press Super+W, for the widgets board", on)},
+                        {"taskbarscreens", tile("Show the taskbar on all screens", "A monitor beside this one gets a taskbar too, with its own windows", all)}}};
 }
 
 void Multitasking::start() {
