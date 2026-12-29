@@ -123,8 +123,9 @@ W Sound::apps() {
             apps_row_->rebuild();
             call("Audio", AudioOpcode::SetAppVolume, req);
         });
-        level->setAccessibilityLabel(str(a.app_name_));
-        auto one = column({std::make_shared<TextWidget>(str(a.app_name_) + ": " + std::to_string(a.volume_) + "%", textSize(TextRole::Body)), level}, 0);
+        const std::string name = fbx::xkit::tr(str(a.app_name_));
+        level->setAccessibilityLabel(name);
+        auto one = column({std::make_shared<TextWidget>(name + ": " + std::to_string(a.volume_) + "%", textSize(TextRole::Body)), level}, 0);
         one->setKey(std::to_string(a.stream_id_));
         in.push_back(one);
     }
