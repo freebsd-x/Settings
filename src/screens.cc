@@ -73,11 +73,48 @@ Section Screens::section() {
             call("Screens", ScreensOpcode::SetScale, req, [this](const XBusMessage& m) { tell(m); });
         });
     });
+    // The monitor's resolution: what it offers, the one it prefers marked; kept, or back.
+    mode_ = std::make_shared<Part>([this]() -> W {
+        const auto near = [](const ScreenMode& a, const ScreenMode& b) {
+            return a.w_ == b.w_ && a.h_ == b.h_ && a.hz_ + 1 >= b.hz_ && b.hz_ + 1 >= a.hz_;
+        };
+        std::vector<std::string> names;
+        int at = -1;
+        const uint32_t n = std::min<uint32_t>(modes_.count_, std::size(modes_.modes_));
+        for (uint32_t i = 0; i < n; ++i) {
+            const ScreenMode& m = modes_.modes_[i];
+            std::string name = trFormat("{0} × {1}, {2} Hz", m.w_, m.h_, m.hz_);
+            if (near(m, modes_.preferred_)) name += " " + fbx::xkit::tr("(recommended)");
+            names.push_back(std::move(name));
+            if (at < 0 && near(m, now_.monitor_mode_)) at = static_cast<int>(i);
+        }
+        auto drop = std::make_shared<DropdownWidget>(names, at, [this, n](int i) {
+            if (i >= 0 && static_cast<uint32_t>(i) < n) setMode(modes_.modes_[i]);
+        });
+        drop->setAccessibilityLabel(fbx::xkit::tr("Resolution of the monitor"));
+        Widgets all{drop};
+        const auto say = [&all](const std::string& s) {
+            auto t = text(s, textSize(TextRole::Body));
+            t->setWrap(true);
+            all.push_back(t);
+        };
+        if (now_.monitor_mode_.hz_ && now_.monitor_mode_.hz_ < 50)
+            say(trFormat("At {0} Hz, the pointer and anything moving aren't as smooth.", now_.monitor_mode_.hz_));
+        if (now_.mode_keep_) {
+            say(trFormat("Keep it so? If you don't, it goes back after {0} seconds.", kScreensKeepSecs));
+            all.push_back(line({
+                std::make_shared<ButtonWidget>(fbx::xkit::tr("Keep"), [this] { call("Screens", ScreensOpcode::Keep, 0u, [this](const XBusMessage& m) { tell(m); }); }),
+                std::make_shared<ButtonWidget>(fbx::xkit::tr("Go back"), [this] { setMode(now_.mode_back_); }),
+            }));
+        }
+        return column(std::move(all), 8);
+    });
     return {"Screens", {
         {"screens", choice("Screens", how_)},
         {"mainscreen", choice("Main screen", column({text("The taskbar is on it", textSize(TextRole::Body)), main_}, 8))},
         {"screenplace", choice("Where the monitor stands", column({text("Drag it to the other side, or choose", textSize(TextRole::Body)), picture_, place_}, 8))},
         {"monitorscale", choice("Size of things on the monitor", scale_)},
+        {"monitormode", choice("Resolution of the monitor", column({text("More pixels make things sharper", textSize(TextRole::Body)), mode_}, 8))},
     }};
 }
 
@@ -99,8 +136,21 @@ void Screens::show(const ScreensState& now) {
         frame_->hide("mainscreen", !both);
         frame_->hide("screenplace", !both);
         frame_->hide("monitorscale", !there || now_.show_ == 1 || now_.show_ == 2);
+        frame_->hide("monitormode", !there || now_.show_ == 1 || now_.show_ == 2 || modes_.count_ < 2);
     }
-    for (const auto& part : {how_, main_, place_, scale_}) if (part) part->rebuild();
+    // Another monitor (or the first): what it offers.
+    const std::string of = there ? "monitor:" + std::string(now_.name_) : std::string{};
+    if (of != modes_of_) {
+        modes_of_ = of;
+        if (!there) modes_ = {};
+        else call("Screens", ScreensOpcode::GetModes, 0u, [this](const XBusMessage& m) {
+            modes_ = as<ScreenModes>(m);
+            if (frame_) frame_->hide("monitormode", now_.monitor_ == 0 || now_.show_ == 1 || now_.show_ == 2 || modes_.count_ < 2);
+            if (mode_) mode_->rebuild();
+            XApplication::requestFrame();
+        });
+    }
+    for (const auto& part : {how_, main_, place_, scale_, mode_}) if (part) part->rebuild();
     if (picture_) picture_->redraw();
     if (laptop_scale_) laptop_scale_(now_.laptop_scale_pct_);
     XApplication::requestFrame();
@@ -112,6 +162,12 @@ void Screens::choose(uint32_t show, bool main, bool left) {
     req.monitor_main_ = main;
     req.monitor_left_ = left;
     call("Screens", ScreensOpcode::Set, req, [this](const XBusMessage& m) { tell(m); });
+}
+
+void Screens::setMode(ScreenMode m) {
+    ScreenModeRequest req{};
+    req.mode_ = m;
+    call("Screens", ScreensOpcode::SetMode, req, [this](const XBusMessage& msg) { tell(msg); });
 }
 
 Screens::Boxes Screens::boxes(float w, float h) const {

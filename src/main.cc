@@ -1275,7 +1275,7 @@ int main(int argc, char** argv) {
         rate_box->rebuild();
         XApplication::requestFrame();
     };
-    for (const char* row : {"screens", "mainscreen", "screenplace", "monitorscale"}) frame.hide(row, true);   // (until a monitor's there)
+    for (const char* row : {"screens", "mainscreen", "screenplace", "monitorscale", "monitormode"}) frame.hide(row, true);   // (until a monitor's there)
     frame.hide("refresh", true);
     frame.hide("vrr", true);                            // (until it's known)
     frame.hide("hdr", true);
