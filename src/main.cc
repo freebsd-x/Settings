@@ -6,6 +6,7 @@
 #include "advanced.h"
 #include "accounts.h"
 #include "multitasking.h"
+#include "screens.h"
 #include "sound.h"
 #include "moved.h"
 #include "notices.h"
@@ -132,15 +133,12 @@ static void ask_rate() {
     settings::call("RefreshRate", RefreshRateOpcode::GetRate, 0u, [](const XBusMessage& m) { if (g_rate_now) g_rate_now(m); });
 }
 
-// The primary output's scale, from the list of outputs (its reply, or the
-// broadcast of a change). One that isn't offered here (3×) selects none.
-static void show_scale(SegmentedControlWidget& seg, const XBusMessage& m) {
+// What the primary output has, from the list of outputs (its reply, or the broadcast of a change).
+static void show_screen(const XBusMessage& m) {
     DisplayOutputList list{};
     std::memcpy(&list, m.payload_, sizeof(list));
     if (list.count_ == 0) return;
     if (g_screen) g_screen(list.outputs_[0]);
-    const float sc = list.outputs_[0].scale_;
-    seg.setSelected(sc == 1.0f ? 0 : sc == 1.5f ? 1 : sc == 2.0f ? 2 : -1);
 }
 
 // ─── main ───────────────────────────────────────────────────────────────────
@@ -481,22 +479,17 @@ int main(int argc, char** argv) {
         .setTrailing(nightshift_sw);
 
     // HiDPI scale selector
-    auto scale_set = [](float sc) {
-        if (!g_xbus) return;
-        DisplayScaleRequest req{};
-        req.output_idx_ = 0;
-        req.scale_       = sc;
-        g_xbus->Call("com.freebsdx.Display",
-            static_cast<uint32_t>(DisplayOpcode::SetOutputScale),
-            {reinterpret_cast<const uint8_t*>(&req), sizeof(req)},
-            [](const XBusMessage&) {});
+    auto scale_set = [](uint32_t pct) {
+        ScreenScaleRequest req{};                       // (the laptop's own screen's)
+        req.pct_ = pct;
+        settings::call("Screens", ScreensOpcode::SetScale, req, [](const XBusMessage&) {});
     };
 
     auto scale_seg = std::make_shared<SegmentedControlWidget>(
         std::vector<std::string>{fbx::xkit::tr("1×"), fbx::xkit::tr("1.5×"), fbx::xkit::tr("2×")}, 0,
         [scale_set](int idx) {
-            float factors[] = {1.0f, 1.5f, 2.0f};
-            if (idx >= 0 && idx < 3) scale_set(factors[idx]);
+            const uint32_t pct[] = {100, 150, 200};
+            if (idx >= 0 && idx < 3) scale_set(pct[idx]);
         });
 
     auto tile_scale = std::make_shared<ListTileWidget>();
@@ -1210,6 +1203,7 @@ int main(int argc, char** argv) {
     static settings::Advanced advanced;
     static settings::Accounts accounts;
     static settings::Multitasking multitasking;
+    static settings::Screens screens;
     static settings::Licences licences;
     static settings::Printers printers;
     static settings::Afresh afresh;
@@ -1227,7 +1221,7 @@ int main(int argc, char** argv) {
         {"network", ICON_NETWORK, "Network", and_then({{"Wi-Fi", {{"wifi", tile_wifi}, {"", tile_networks}}}, {"VPN", {{"vpn", tile_vpn}, {"", tile_vpn_import}}}}, advanced.network())},
         {"bluetooth", ICON_HEADPHONES, "Bluetooth", {{"", {{"", tile_bt}, {"", tile_bt_scan}}}}},
         printers.page(),
-        {"display", ICON_MONITOR, "Display", {{"", {{"brightness", tile_brightness}, {"nightshift", tile_nightshift}, {"scale", tile_scale}, {"refresh", tile_rate}, {"vrr", tile_vrr}, {"hdr", tile_hdr}}}, advanced.display()}},
+        {"display", ICON_MONITOR, "Display", {screens.section(), {"", {{"brightness", tile_brightness}, {"nightshift", tile_nightshift}, {"scale", tile_scale}, {"refresh", tile_rate}, {"vrr", tile_vrr}, {"hdr", tile_hdr}}}, advanced.display()}},
         {"appearance", ICON_HALF, "Appearance", {{"Colours", {{"darkmode", tile_dark}, {"accent", tile_accent}}}, {"Font", {{"font", tile_font}}},
                                             {"Wallpaper", {{"wallpaper", tile_wallpaper}, {"", wallpaper_fit}, {"", wallpaper_btn_row}}}, advanced.rotation(), multitasking.taskbar()}},
         multitasking.page(),
@@ -1281,6 +1275,7 @@ int main(int argc, char** argv) {
         rate_box->rebuild();
         XApplication::requestFrame();
     };
+    for (const char* row : {"screens", "mainscreen", "screenplace", "monitorscale"}) frame.hide(row, true);   // (until a monitor's there)
     frame.hide("refresh", true);
     frame.hide("vrr", true);                            // (until it's known)
     frame.hide("hdr", true);
@@ -1419,7 +1414,9 @@ int main(int argc, char** argv) {
             // ── Display scale: as it is ───────────────────────────────────────
             g_xbus->Call("com.freebsdx.Display",
                 static_cast<uint32_t>(DisplayOpcode::QueryOutputs), {},
-                [scale_seg](const XBusMessage& m) { show_scale(*scale_seg, m); });
+                [](const XBusMessage& m) { show_screen(m); });
+            // (One that isn't offered here selects none.)
+            screens.start(frame, [scale_seg](uint32_t pct) { scale_seg->setSelected(pct == 100 ? 0 : pct == 150 ? 1 : pct == 200 ? 2 : -1); });
 
             ask_rate();
 
@@ -1522,8 +1519,12 @@ int main(int argc, char** argv) {
 
                 if (svc == "com.freebsdx.Display" &&
                         op == static_cast<uint32_t>(DisplayOpcode::OutputChanged)) {
-                    show_scale(*scale_seg, bcast);
+                    show_screen(bcast);
                     ask_rate();                          // (another screen, with other rates)
+                    return;
+                }
+                if (settings::is(bcast, "Screens", ScreensOpcode::Changed)) {
+                    screens.tell(bcast);
                     return;
                 }
                 if (settings::is(bcast, "RefreshRate", RefreshRateOpcode::RateChanged)) {
