@@ -93,6 +93,7 @@ static std::function<void(bool desktop)> g_power_rows;
 static std::function<void(const PowerProfileState&)> g_profile_now;    // the processor's power profile, as it is
 static std::function<void(const WallpaperSetRequest&)> g_wallpaper_now;  // the wallpaper there is
 static std::function<void(const PowerState&)> g_battery_now;            // the battery, as it is
+static std::function<void()> g_look_for_networks;                      // …and a new scan, as the page comes up
 static std::function<void()> g_load_networks;                          // the last scan's networks, all of them
 
 static std::shared_ptr<Widget> radio_row(const std::shared_ptr<RadioGroupController>& group,
@@ -598,10 +599,14 @@ int main(int argc, char** argv) {
     auto passphrase_input = std::make_shared<TextInputWidget>("");
     settings::boxed(*passphrase_input);
     passphrase_input->setPlaceholder(fbx::xkit::tr("Password (leave empty if it's saved)"));
-    passphrase_input->setFixedSize(380.0f, 36.0f);
+    passphrase_input->setAccessibilityLabel(fbx::xkit::tr("Password"));
+    passphrase_input->setPasswordMode(true);
+    passphrase_input->setFixedSize(300.0f, 36.0f);
     auto selected_ssid   = std::make_shared<std::string>();
-    auto connect_btn     = std::make_shared<ButtonWidget>(fbx::xkit::tr("Connect"),
-        [selected_ssid, passphrase_input]() {
+    // Which one it's for, then that it's being joined. (That it couldn't be is a notification.)
+    auto connect_note    = std::make_shared<TextWidget>("", textSize(TextRole::Body));
+    auto passphrase_part = std::make_shared<FlexColumn>(std::vector<std::shared_ptr<Widget>>{});
+    auto join = [selected_ssid, passphrase_input, connect_note, part = std::weak_ptr<FlexColumn>(passphrase_part)]() {
             if (!g_xbus || selected_ssid->empty()) return;
             WifiConnectRequest req{};
             std::strncpy(req.ssid_, selected_ssid->c_str(), sizeof(req.ssid_) - 1);
@@ -610,15 +615,38 @@ int main(int argc, char** argv) {
                 static_cast<uint32_t>(NetworkOpcode::Connect),
                 {reinterpret_cast<const uint8_t*>(&req), sizeof(req)},
                 [](const XBusMessage&) {});
-        });
+            passphrase_input->setText("");
+            connect_note->setText(fbx::xkit::trf("Connecting to {0}…", {*selected_ssid}));
+            if (auto p = part.lock()) p->setVisibility(false);
+            XApplication::requestFrame();
+        };
+    auto connect_btn = std::make_shared<ButtonWidget>(fbx::xkit::tr("Connect"), join);
+    passphrase_input->setOnSubmit([join](const std::string&) { XApplication::post(join); });
     connect_btn->setPadding(12);
+    auto passphrase_eye = std::make_shared<TextWidget>(ICON_EYE, textSize(TextRole::Body));
+    auto passphrase_show = std::make_shared<ButtonWidget>(passphrase_eye);
+    passphrase_show->setFixedSize(36.0f, 36.0f);
+    auto show_passphrase = [passphrase_input, passphrase_eye, btn = std::weak_ptr<ButtonWidget>(passphrase_show)](bool shown) {
+        passphrase_input->setPasswordMode(!shown);
+        passphrase_eye->setText(shown ? ICON_EYE_OFF : ICON_EYE);
+        if (auto b = btn.lock()) b->setAccessibilityLabel(fbx::xkit::tr(shown ? "Hide the password" : "Show the password"));
+    };
+    show_passphrase(false);
+    passphrase_show->setOnPressed([passphrase_input, show_passphrase] {
+        show_passphrase(passphrase_input->passwordMode());
+        passphrase_input->focus();
+        XApplication::requestFrame();
+    });
     auto passphrase_row = std::make_shared<FlexRow>(
-        std::vector<std::shared_ptr<Widget>>{passphrase_input, std::make_shared<Spacer>(8, 1), connect_btn});
+        std::vector<std::shared_ptr<Widget>>{passphrase_input, std::make_shared<Spacer>(8, 1), passphrase_show, std::make_shared<Spacer>(8, 1), connect_btn});
     passphrase_row->setCrossAxisAlignment(CrossAxisAlignment::Center);
+    passphrase_part->addChild(passphrase_row);
+    passphrase_part->setVisibility(false);          // (until a network that wants one is chosen)
 
     auto scan_btn = std::make_shared<ButtonWidget>(fbx::xkit::tr("Scan"), [network_list_col,
-            passphrase_row, passphrase_input, selected_ssid]() {
+            connect_note]() {
         if (!g_xbus) return;
+        connect_note->setText("");
         network_list_col->clearChildren();
         network_list_col->addChild(std::make_shared<TextWidget>(fbx::xkit::tr("Scanning…"), textSize(TextRole::Body)));
         WifiScanRequest req{};
@@ -634,14 +662,16 @@ int main(int argc, char** argv) {
     tile_networks
         ->setTitle(std::make_shared<TextWidget>(fbx::xkit::tr("Networks"), textSize(TextRole::Subtitle)))
         .setSubtitle(std::make_shared<FlexColumn>(
-            std::vector<std::shared_ptr<Widget>>{network_list_col, passphrase_row}))
+            std::vector<std::shared_ptr<Widget>>{network_list_col, connect_note, passphrase_part}))
         .setTrailing(scan_btn);
 
     // Helper: a network of the last scan (each page has one) into the list; the first empties it.
-    auto add_network = [network_list_col, passphrase_row,
+    auto add_network = [network_list_col, passphrase_part, connect_note, show_passphrase,
                         passphrase_input, selected_ssid]
                        (const WifiScanPage& pg) {
         if (pg.page_ == 0) network_list_col->clearChildren();
+        if (pg.page_ == 0 && !pg.valid_)
+            network_list_col->addChild(std::make_shared<TextWidget>(fbx::xkit::tr("Nothing found"), textSize(TextRole::Body)));
         if (pg.valid_) {
             const auto& net = pg.network_;
             // Signal bars: > -50 = 4, > -65 = 3, > -80 = 2, else 1
@@ -653,9 +683,14 @@ int main(int argc, char** argv) {
             std::string lock = net.is_secure_ ? " " ICON_LOCK : "";
             std::string label = std::string(net.ssid_) + "  " + bar_str + lock;
             auto ssid_btn = std::make_shared<ButtonWidget>(label,
-                [selected_ssid, passphrase_input, passphrase_row, net]() {
+                [selected_ssid, passphrase_input, passphrase_part, connect_note, show_passphrase, net]() {
                     *selected_ssid = net.ssid_;
-                    passphrase_input->setText(fbx::xkit::tr(""));
+                    passphrase_input->setText("");
+                    show_passphrase(false);
+                    connect_note->setText(fbx::xkit::trf(net.is_secure_ ? "Connect to: {0}" : "Connecting to {0}…", {std::string(net.ssid_)}));
+                    passphrase_part->setVisibility(net.is_secure_ != 0);
+                    if (net.is_secure_) XApplication::post([passphrase_input] { passphrase_input->focus(); });   // (once it's there)
+                    XApplication::requestFrame();
                     if (!net.is_secure_) {
                         // Open network: connect immediately
                         if (!g_xbus) return;
@@ -666,7 +701,6 @@ int main(int argc, char** argv) {
                             {reinterpret_cast<const uint8_t*>(&req), sizeof(req)},
                             [](const XBusMessage&) {});
                     }
-                    // Show passphrase row for secured networks
                 });
             ssid_btn->setKey(net.ssid_);
             network_list_col->addChild(ssid_btn);
@@ -675,7 +709,8 @@ int main(int argc, char** argv) {
     // Asked again whenever the network changes: an older answer still coming in is dropped.
     // The last scan's results: a new scan ends with NetworkChanged too, so asking for one
     // here would never stop.
-    g_load_networks = [add_network] {
+    g_load_networks = [add_network, connect_note, passphrase_part] {
+        if (!passphrase_part->isVisible()) connect_note->setText("");     // (joined, or not: it's said elsewhere)
         static uint32_t asked = 0;
         static std::function<void(uint32_t)> fetch;
         fetch = [add_network, mine = ++asked](uint32_t page) {
@@ -692,7 +727,14 @@ int main(int argc, char** argv) {
         };
         fetch(0);
     };
-
+    // Its page is up: what was found last, at once, and a new scan. (It used to be empty until
+    // "Scan" was pressed.)
+    static bool network_page = false;
+    g_look_for_networks = [] {
+        if (!network_page || !g_xbus) return;
+        g_load_networks();
+        settings::call("Network", NetworkOpcode::Scan, WifiScanRequest{}, [](const XBusMessage&) {});
+    };
 
     // ── VPN ────────────────────────────────────────────────────────────────
     auto vpn_status_label = std::make_shared<TextWidget>(fbx::xkit::tr("Not connected"), textSize(TextRole::Body));
@@ -1221,6 +1263,10 @@ int main(int argc, char** argv) {
         else if (ps.time_remaining_ != 0xFFFFFFFFu) how = fbx::xkit::trf("{0} left", {hm(ps.time_remaining_)});
         battery_label->setText(std::to_string(ps.battery_life_) + "%" + (how.empty() ? "" : " — " + how) + "  (" + fbx::xkit::tr(ps.on_ac_ ? "Plugged in" : "On battery") + ")");
     };
+    frame.on_page = [](const std::string& id) {
+        network_page = id == "network";
+        if (g_look_for_networks) g_look_for_networks();
+    };
     auto root = frame.build();
     g_screen = [vrr_sw, hdr_sw](const DisplayOutputInfo& o) {
         frame.hide("vrr", !o.vrr_capable_);
@@ -1585,6 +1631,8 @@ int main(int argc, char** argv) {
                     if (path.size() >= 5 && path.substr(path.size() - 5) == ".conf")
                         vpn_import_input->setText(path);
                 });
+
+            if (g_look_for_networks) g_look_for_networks();      // (the page was opened before this)
 
             // Fetch Wi-Fi status and register for NetworkChanged broadcasts.
             g_xbus->Call("com.freebsdx.Network",

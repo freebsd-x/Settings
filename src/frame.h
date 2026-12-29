@@ -19,6 +19,7 @@ public:
     // What this computer hasn't got isn't shown: a row, or (with all its rows) a page.
     void hide(const std::string& id, bool hidden);
     std::function<void()> each_frame;             // called once a frame: what goes on by itself (a clock)
+    std::function<void(const std::string& id)> on_page;       // a page has come up
     void back();
 
 private:
@@ -36,6 +37,7 @@ private:
     size_t page_ = 0;
     std::vector<size_t> before_;                   // where Back goes
     std::vector<std::pair<std::string, size_t>> listed_;      // what the rows at the left open
+    std::string told_;                              // the page on_page was last called for
     std::string reveal_;                            // to be brought in view
     int wait_ = 0;                                  // …once it has been laid out
     std::chrono::steady_clock::time_point held_{};  // …and kept there till then, unless it's scrolled: lists above it come in later

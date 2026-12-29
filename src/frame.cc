@@ -214,6 +214,7 @@ void Frame::fill() {
     }
     content_->addChild(space(1, 24));
     XApplication::requestFrame();
+    if (told_ != p.id) { told_ = p.id; if (on_page) on_page(told_); }
 }
 
 void Frame::arrange() {
