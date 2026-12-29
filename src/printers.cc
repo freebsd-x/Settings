@@ -2,6 +2,7 @@
 #include "shared/icons.h"
 #include <algorithm>
 #include <cerrno>
+#include <cstring>
 
 namespace settings {
 
@@ -45,13 +46,26 @@ Page Printers::page() {
 
 W Printers::mine() {
     Widgets in;
-    for (const auto& p : mine_) {
+    for (size_t i = 0; i < mine_.size(); ++i) {
+        const auto& p = mine_[i];
         const std::string name = str(p.description_).empty() ? str(p.name_) : str(p.description_);
-        auto one = row(name, joined({str(p.location_), tr(p.state_ == 1 ? "Printing" : p.state_ == 2 ? "Stopped" : "Ready"), p.is_default_ ? tr("Used unless you choose another") : ""}), nullptr);
+        const uint32_t problem = i < problems_.size() ? problems_[i] : 0;
+        const std::string how = problem != 0 ? tr(printerProblemWords(problem)) : tr(p.state_ == 1 ? "Printing" : p.state_ == 2 ? "Stopped" : "Ready");
+        auto gone = press(removing_ == str(p.name_) ? "Removing…" : "Remove", [this, n = str(p.name_), name] { remove(n, name); });
+        gone->setEnabled(removing_.empty());
+        gone->setAccessibilityLabel(fbx::xkit::trf("Remove {0}", {name}));
+        auto one = row(name, joined({str(p.location_), how, p.is_default_ ? tr("Used unless you choose another") : ""}), gone);
         one->setKey(str(p.name_));
         in.push_back(one);
     }
     if (in.empty()) in.push_back(tile(known_ ? "No printers yet" : "—", known_ ? "Save as PDF is always there when you print." : ""));
+    if (!mine_says_.empty()) {
+        auto t = asItIs(mine_says_, TextRole::Body);
+        t->setWrap(true);
+        auto box = column({t}, 0);
+        box->setMargin(4, 16, 12, 16);
+        in.push_back(box);
+    }
     return column(std::move(in), 0);
 }
 
@@ -81,10 +95,21 @@ W Printers::more() {
         t->setWrap(true);
         under.push_back(t);
     }
-    if (!found_.empty()) {
-        if (known_ && !running_ && added_.empty()) under.push_back(words("The print system is off. Adding a printer turns it on, now and whenever the computer starts."));
-        under.push_back(words("Everyone who uses this computer can print to a printer you add. Only an administrator can add one."));
-    }
+    // One the look doesn't find (on another part of the network, or quiet): by its address.
+    auto field = std::make_shared<TextInputWidget>();
+    boxed(*field);
+    field->setText(address_);
+    field->setPlaceholder(fbx::xkit::tr("192.168.0.9"));
+    field->setAccessibilityLabel(fbx::xkit::tr("The printer's address"));
+    field->setFixedSize(180, 34);
+    field->setOnChanged([this](const std::string& t) { address_ = t; });
+    field->setOnSubmit([this](const std::string&) { addAddress(); });
+    auto by = press(by_address_ ? "Adding…" : "Add", [this] { addAddress(); });
+    by->setEnabled(adding_ == 0 && !looking_ && !by_address_);
+    by->setAccessibilityLabel(fbx::xkit::tr("Add the printer at this address"));
+    auto pair = line({field, by});
+    in.push_back(tile("By its address", "A printer the look doesn't find: its IP address, from its own screen or settings page.", pair));
+    under.push_back(words("Everyone who uses this computer can print to a printer you add. Only an administrator can add or remove one."));
     if (!under.empty()) {
         auto box = column(std::move(under), 8);
         box->setMargin(4, 16, 12, 16);
@@ -95,13 +120,14 @@ W Printers::more() {
 
 void Printers::start() { ask(); }
 
-void Printers::ask(uint32_t page, std::vector<PrinterInfo> got) {
-    call("Print", PrintSpoolerOpcode::ListPrinters, page, [this, page, got = std::move(got)](const XBusMessage& m) mutable {
+void Printers::ask(uint32_t page, std::vector<PrinterInfo> got, std::vector<uint32_t> problems) {
+    call("Print", PrintSpoolerOpcode::ListPrinters, page, [this, page, got = std::move(got), problems = std::move(problems)](const XBusMessage& m) mutable {
         const auto p = as<PrinterListPage>(m);
-        if (p.count_ && p.page_ == page) got.push_back(p.printer_);
-        if (p.count_ && page + 1 < std::min(p.total_, kMost)) return ask(page + 1, std::move(got));
+        if (p.count_ && p.page_ == page) { got.push_back(p.printer_); problems.push_back(p.problem_); }
+        if (p.count_ && page + 1 < std::min(p.total_, kMost)) return ask(page + 1, std::move(got), std::move(problems));
         known_ = true;
         running_ = p.running_ != 0;
+        problems_ = std::move(problems);
         mine_ = std::move(got);
         mine_row_->rebuild();
         more_row_->rebuild();
@@ -138,8 +164,55 @@ void Printers::add(const FoundPrinterPage& p) {
             says_ = tr(r.result_ == -ENEEDAUTH      ? "Only an administrator can add a printer."
                      : r.result_ == -EHOSTUNREACH   ? "The printer didn't answer, or can't print without a driver. Nothing was added."
                      : r.result_ == -ESTALE         ? "That was found a while ago. Look again."
-                     : r.result_ == -ENOENT         ? "The print system (CUPS) isn't installed."
+                     : r.result_ == -ENOSPC         ? "This computer has as many printers as it can keep."
                                                     : "The printer couldn't be added.");
+        }
+        more_row_->rebuild();
+    });
+}
+
+void Printers::remove(const std::string& name, const std::string& shown) {
+    if (!removing_.empty()) return;
+    removing_ = name;
+    mine_says_.clear();
+    mine_row_->rebuild();
+    PrinterName n{};
+    std::strncpy(n.name_, name.c_str(), sizeof(n.name_) - 1);
+    call("Print", PrintSpoolerOpcode::Remove, n, [this, shown](const XBusMessage& m) {
+        const auto r = as<AddedPrinter>(m);
+        removing_.clear();
+        mine_says_ = r.result_ == 0           ? fbx::xkit::trf("{0} is removed.", {shown})
+                   : r.result_ == -ENEEDAUTH  ? tr("Only an administrator can remove a printer.")
+                   : r.result_ == -ENOENT     ? tr("It had been removed already.")
+                                              : tr("The printer couldn't be removed.");
+        ask();
+    });
+}
+
+void Printers::addAddress() {
+    if (looking_ || adding_ || by_address_) return;
+    std::string a = address_;
+    std::erase_if(a, [](unsigned char c) { return c == ' ' || c == '\t'; });
+    if (a.empty()) return;
+    by_address_ = true;
+    says_ = fbx::xkit::trf("Asking the printer at {0} what it can do. This can take a minute if it's asleep…", {a});
+    more_row_->rebuild();
+    PrinterAddress pa{};
+    std::strncpy(pa.address_, a.c_str(), sizeof(pa.address_) - 1);
+    call("Print", PrintSpoolerOpcode::AddAddress, pa, [this, a](const XBusMessage& m) {
+        const auto r = as<AddedPrinter>(m);
+        by_address_ = false;
+        if (r.result_ == 0) {
+            says_ = fbx::xkit::trf("{0} is added: choose it when you print.", {str(r.name_)});
+            address_.clear();
+            ask();
+        } else {
+            says_ = r.result_ == -EEXIST     ? fbx::xkit::trf("{0} is one of this computer's printers already.", {str(r.name_)})
+                  : tr(r.result_ == -EINVAL       ? "That isn't an address: four numbers with dots, as 192.168.0.9."
+                     : r.result_ == -ENEEDAUTH    ? "Only an administrator can add a printer."
+                     : r.result_ == -EHOSTUNREACH ? "The printer didn't answer, or can't print without a driver. Nothing was added."
+                     : r.result_ == -ENOSPC       ? "This computer has as many printers as it can keep."
+                                                  : "The printer couldn't be added.");
         }
         more_row_->rebuild();
     });
