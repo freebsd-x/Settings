@@ -1587,10 +1587,10 @@ int main(int argc, char** argv) {
                         op == static_cast<uint32_t>(NetworkOpcode::NetworkChanged)) {
                     NetworkStatus st{};
                     std::memcpy(&st, bcast.payload_, sizeof(st));
-                    wifi_sw->setValue(st.is_connected_ != 0);
+                    wifi_sw->setValue(st.is_connected_ && st.current_ssid_[0]);
                     wifi_sw->setDisabled(!st.wifi_);
                     if (st.is_connected_) {
-                        std::string lbl = std::string(st.current_ssid_)
+                        std::string lbl = (st.current_ssid_[0] ? std::string(st.current_ssid_) : fbx::xkit::tr("Ethernet"))
                                         + "  " + std::string(st.ip_address_);
                         wifi_status_label->setText(lbl);
                     } else {
@@ -1642,10 +1642,10 @@ int main(int argc, char** argv) {
                 [wifi_status_label, wifi_sw](const XBusMessage& resp) {
                     NetworkStatus st{};
                     std::memcpy(&st, resp.payload_, sizeof(st));
-                    wifi_sw->setValue(st.is_connected_ != 0);
+                    wifi_sw->setValue(st.is_connected_ && st.current_ssid_[0]);
                     wifi_sw->setDisabled(!st.wifi_);
                     if (st.is_connected_) {
-                        std::string lbl = std::string(st.current_ssid_)
+                        std::string lbl = (st.current_ssid_[0] ? std::string(st.current_ssid_) : fbx::xkit::tr("Ethernet"))
                                         + "  " + std::string(st.ip_address_);
                         wifi_status_label->setText(lbl);
                     } else {
