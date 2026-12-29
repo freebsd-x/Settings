@@ -685,7 +685,7 @@ std::vector<Section> Advanced::privacy() {
     auto keys = listed("securitykeys", "Security keys", "Small keys that plug in and stand for you on websites", "None is plugged in.", [this] {
         pages<SecurityKeyPage>("securitykeys", "SecurityKey", SecurityKeyOpcode::ListKeys, [](const SecurityKeyPage& p, List& l) { if (p.valid_) add(l, str(p.label_), tile(str(p.label_), "Plugged in")); });
     });
-    return {{"Where You Are", {{"location", tile("Location", "Off: no app is told where this computer is", location_)}}},
+    return {{"Where You Are", {{"location", tile("Location", "When off, no app is told where this computer is", location_)}}},
             {"Passwords and Keys", {{"keychain", choice("Saved passwords", column({keychain_says_, line({password, open, lock}), lists_["keychain"].rows}))}, {"codes", codes}, {"securitykeys", keys}}}};
 }
 

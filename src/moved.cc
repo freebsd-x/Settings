@@ -84,8 +84,8 @@ Page Moved::mouse() {
     return {"mouse", ICON_MOUSE, "Mouse & Touchpad", {
         {"Pointer", {{"pointer", tile("Pointer Speed", "From 1, slow, to 10, fast", speed_)},
                      {"", tile("Faster when moved fast", "A quick move goes further than a slow one", accel_)}}},
-        {"Scrolling", {{"scrolling", tile("Move the page with your fingers", "Off: as a mouse wheel does, the other way round", natural_)}}},
-        {"Touchpad", {{"touchpad", tile("Touchpad", "Off: only a mouse moves the pointer", touchpad_)},
+        {"Scrolling", {{"scrolling", tile("Move the page with your fingers", "When off, as a mouse wheel does, the other way round", natural_)}}},
+        {"Touchpad", {{"touchpad", tile("Touchpad", "When off, only a mouse moves the pointer", touchpad_)},
                       {"tap", tile("Tap to Click", "A light tap counts as a press", tap_)}}},
     }};
 }
@@ -347,8 +347,8 @@ std::vector<Section> Moved::permissions() {
     camera_ = std::make_shared<SwitchWidget>(true, [](bool on) { call("Privacy", PrivacyOpcode::SetCameraBlocked, PrivacyDeviceRequest{on ? 0u : 1u, {}}); });
     microphone_ = std::make_shared<SwitchWidget>(true, [](bool on) { call("Privacy", PrivacyOpcode::SetMicBlocked, PrivacyDeviceRequest{on ? 0u : 1u, {}}); });
     allowed_ = listOf("No app has asked for anything yet.");
-    return {{"For All Apps", {{"devices", tile("Camera", "Off: no app can use it, whatever it was allowed", camera_)},
-                              {"", tile("Microphone", "Off: no app can listen, whatever it was allowed", microphone_)}}},
+    return {{"For All Apps", {{"devices", tile("Camera", "When off, no app can use it, whatever it was allowed", camera_)},
+                              {"", tile("Microphone", "When off, no app can listen, whatever it was allowed", microphone_)}}},
             {"What You Allowed", {{"allowed", allowed_}}}};
 }
 

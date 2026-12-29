@@ -899,7 +899,7 @@ int main(int argc, char** argv) {
     auto tile_sticks = std::make_shared<ListTileWidget>();
     tile_sticks
         ->setTitle(std::make_shared<TextWidget>(fbx::xkit::tr("Open them when they're plugged in"), textSize(TextRole::Subtitle)))
-        .setSubtitle(std::make_shared<TextWidget>(fbx::xkit::tr("Off: you're asked each time. Nothing on one ever starts by itself."), textSize(TextRole::Body)))
+        .setSubtitle(std::make_shared<TextWidget>(fbx::xkit::tr("When off, you're asked each time. Nothing on one ever starts by itself."), textSize(TextRole::Body)))
         .setTrailing(sticks_sw);
 
 
