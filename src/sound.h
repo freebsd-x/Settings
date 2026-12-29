@@ -23,6 +23,7 @@ private:
 
     [[nodiscard]] W volume();
     [[nodiscard]] W mute();
+    [[nodiscard]] W startup();
     [[nodiscard]] W output();
     [[nodiscard]] W microphone();
     [[nodiscard]] W apps();
@@ -33,10 +34,11 @@ private:
 
     float volume_ = 0.8f;
     bool  muted_ = false;
+    bool  startup_ = true;                    // the sound when the sign-in screen first shows
     Devices outputs_, inputs_;
     bool  apps_known_ = false;
     std::vector<fbx::shared::AudioStreamInfo> apps_;
-    std::shared_ptr<Part> volume_row_, mute_row_, output_row_, input_row_, apps_row_;
+    std::shared_ptr<Part> volume_row_, mute_row_, startup_row_, output_row_, input_row_, apps_row_;
 };
 
 }  // namespace settings

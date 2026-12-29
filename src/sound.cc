@@ -47,10 +47,11 @@ Section Sound::section() {
     const auto part = [this](W (Sound::*what)()) { return std::make_shared<Part>([this, what] { return (this->*what)(); }); };
     volume_row_ = part(&Sound::volume);
     mute_row_ = part(&Sound::mute);
+    startup_row_ = part(&Sound::startup);
     output_row_ = part(&Sound::output);
     input_row_ = part(&Sound::microphone);
     apps_row_ = part(&Sound::apps);
-    return {"", {{"volume", volume_row_}, {"", mute_row_}, {"output", output_row_}, {"microphone", input_row_}, {"", apps_row_}}};
+    return {"", {{"volume", volume_row_}, {"", mute_row_}, {"", startup_row_}, {"output", output_row_}, {"microphone", input_row_}, {"", apps_row_}}};
 }
 
 W Sound::volume() {
@@ -73,6 +74,15 @@ W Sound::mute() {
         req.volume_ = kAsItIs;
         req.muted_ = on ? 1u : 0u;
         call("Audio", AudioOpcode::SetVolume, req);
+    }));
+}
+
+// The sound when the sign-in screen first shows after the computer starts.
+W Sound::startup() {
+    return tile("Play a sound at start-up", "", std::make_shared<SwitchWidget>(startup_, [this](bool on) {
+        startup_ = on;
+        startup_row_->rebuild();
+        call("Audio", AudioOpcode::SetStartupSound, uint32_t{on ? 1u : 0u});
     }));
 }
 
@@ -126,6 +136,12 @@ W Sound::apps() {
 
 void Sound::start() {
     call("Audio", AudioOpcode::GetVolume, uint32_t{0}, [this](const XBusMessage& m) { show(as<AudioVolumeState>(m)); });
+    call("Audio", AudioOpcode::GetStartupSound, uint32_t{0}, [this](const XBusMessage& m) {
+        const bool on = as<uint32_t>(m) != 0;
+        if (on == startup_) return;
+        startup_ = on;
+        startup_row_->rebuild();
+    });
     ask();
 }
 
