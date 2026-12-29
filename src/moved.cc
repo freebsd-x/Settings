@@ -61,10 +61,12 @@ std::string size(double bytes) {
 }  // namespace
 
 Moved::Moved() {
+    std::ifstream names("/usr/share/misc/iso3166");
+    const std::string countries(std::istreambuf_iterator<char>(names), {});
     for (const char* p : {"/usr/share/zoneinfo/zone1970.tab", "/usr/share/zoneinfo/zone.tab"}) {
         std::ifstream f(p);
         if (!f) continue;
-        zones_ = zonesFrom(std::string(std::istreambuf_iterator<char>(f), {}));
+        zones_ = zonesFrom(std::string(std::istreambuf_iterator<char>(f), {}), countries);
         break;
     }
     if (zones_.empty()) zones_ = zonesFrom("");
@@ -234,7 +236,7 @@ void Moved::showZones() {
     size_t current = ListViewWidget::kNone;
     for (const size_t z : found_) {
         if (zones_[z].id == zone_) current = rows.size();
-        rows.push_back({.text = zones_[z].city, .detail = zones_[z].region});
+        rows.push_back({.text = zones_[z].city, .detail = zones_[z].where()});
     }
     zone_list_->setRows(std::move(rows));
     if (current != ListViewWidget::kNone) zone_list_->show(current);

@@ -1,6 +1,8 @@
 // The time zones by their cities, and finding one.
 #include "zones.h"
 #include <gtest/gtest.h>
+#include <fstream>
+#include <iterator>
 
 using namespace settings;
 
@@ -32,4 +34,48 @@ TEST(Zones, FindsACity) {
     EXPECT_EQ(first("louis"), "America/Kentucky/Louisville");
     EXPECT_EQ(zonesLike(z, "asia").size(), 2u);
     EXPECT_EQ(first("atlantis"), "none");
+    EXPECT_EQ(first("fiji"), "none");
+}
+
+TEST(Zones, FindsACountry) {
+    const auto z = zonesFrom("KP\t+3901+12545\tAsia/Pyongyang\n"
+                             "KR\t+3733+12658\tAsia/Seoul\n"
+                             "DE,DK,NO,SE,SJ\t+5230+01322\tEurope/Berlin\tmost of Germany\n"
+                             "MX\t+2838-10605\tAmerica/Chihuahua\n"
+                             "MX\t+1924-09909\tAmerica/Mexico_City\tCentral Mexico\n"
+                             "FJ\t-1808+17825\tPacific/Fiji\n"
+                             "XX\t-1808+17825\tPacific/Nowhere\n",
+                             "# a comment\nbroken\n\nKP\tPRK\t408\tKorea (Democratic People's Republic of)\n"
+                             "KR\tKOR\t410\tKorea (Republic of)\nFJ\tFJI\t242\tFiji\nNO\tNOR\t578\tNorway");
+    const auto first = [&](const char* typed) { const auto f = zonesLike(z, typed); return f.empty() ? std::string("none") : z[f[0]].id; };
+    for (const char* typed : {"korea", "Korea", "kor", "south korea", "republic of korea", "한국", "대한민국", "대한"})
+        EXPECT_EQ(first(typed), "Asia/Seoul") << typed;
+    EXPECT_EQ(first("north korea"), "Asia/Pyongyang");
+    EXPECT_EQ(first("norway"), "Europe/Berlin");     // (one zone for several countries)
+    EXPECT_EQ(first("deutsch"), "Europe/Berlin");
+    EXPECT_EQ(first("mexico"), "America/Mexico_City");
+    EXPECT_EQ(zonesLike(z, "mexico").size(), 2u);
+    EXPECT_EQ(first("fiji"), "Pacific/Fiji");
+    EXPECT_EQ(first("berlin"), "Europe/Berlin");
+    for (const auto& one : z) {
+        if (one.id == "Asia/Seoul") EXPECT_EQ(one.where(), "Korea");
+        if (one.id == "Europe/Berlin") EXPECT_EQ(one.where(), "Germany");
+        if (one.id == "Pacific/Nowhere") EXPECT_EQ(one.where(), "Pacific");
+    }
+}
+
+// The lists this computer has: every language the installer offers finds a zone by its country.
+TEST(Zones, TheRealLists) {
+    std::ifstream tab("/usr/share/zoneinfo/zone1970.tab"), names("/usr/share/misc/iso3166");
+    if (!tab || !names) GTEST_SKIP() << "not on this computer";
+    const auto z = zonesFrom(std::string(std::istreambuf_iterator<char>(tab), {}), std::string(std::istreambuf_iterator<char>(names), {}));
+    const auto first = [&](const char* typed) { const auto f = zonesLike(z, typed); return f.empty() ? std::string("none") : z[f[0]].id; };
+    EXPECT_EQ(first("korea"), "Asia/Seoul");
+    EXPECT_EQ(first("한국"), "Asia/Seoul");
+    EXPECT_EQ(first("japan"), "Asia/Tokyo");
+    EXPECT_EQ(first("日本"), "Asia/Tokyo");
+    EXPECT_EQ(first("france"), "Europe/Paris");
+    EXPECT_EQ(first("türkiye"), "Europe/Istanbul");
+    EXPECT_EQ(first("uk"), "Europe/London");
+    for (const auto& one : z) EXPECT_FALSE(one.id != "UTC" && one.country.empty()) << one.id;
 }
