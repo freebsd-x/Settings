@@ -12,6 +12,7 @@
 #include "notices.h"
 #include "part.h"
 #include "installed.h"
+#include "signing.h"
 #include "licences.h"
 #include "printers.h"
 #include "sharing.h"
@@ -1211,6 +1212,7 @@ int main(int argc, char** argv) {
     // ── The pages ──────────────────────────────────────────────────────────
     static settings::Moved moved;
     static settings::Installed installed;
+    static settings::Signing signing;
     static settings::Advanced advanced;
     static settings::Accounts accounts;
     static settings::Multitasking multitasking;
@@ -1247,7 +1249,7 @@ int main(int argc, char** argv) {
         with(moved.mouse(), advanced.gestures()),
         with(with(moved.keyboard(), advanced.replacements()), advanced.keyLight()),
         moved.time(),
-        {"apps", ICON_APPS, "Apps", and_then(and_then(and_then({installed.section()}, moved.apps()), advanced.apps()), {{"", {{"reset", tile_reset}}}})},
+        {"apps", ICON_APPS, "Apps", and_then(and_then(and_then({installed.section()}, moved.apps()), advanced.apps()), {signing.section(), {"", {{"reset", tile_reset}}}})},
         accounts.page(),
         {"permissions", ICON_SHIELD, "App Permissions", and_then(and_then(moved.permissions(), {{"Files and Screen", {{"folders", tile_folders}, {"developer", tile_dev_capture}}}}), advanced.privacy())},
         {"storage", ICON_DRIVE, "Storage", {moved.storage(), {"USB Sticks and Cards", {{"sticks", tile_sticks}}}, advanced.clearing()}},
@@ -1393,6 +1395,7 @@ int main(int argc, char** argv) {
     };
     XApplication::setOnOpen([](const std::string& what) {
         if (what.starts_with("ask:")) { if (g_ask_open) g_ask_open(what); return; }
+        if (settings::Installed::isPackage(what)) { installed.package(what); return; }
         frame.open(what);
     });
     auto page = std::make_shared<FlexColumn>();
@@ -1414,6 +1417,7 @@ int main(int argc, char** argv) {
             XApplication::setTitle(fbx::xkit::tr("Settings"));
             moved.start(frame);
             installed.start(frame);
+            signing.start();
             advanced.start(frame);
             accounts.start(frame);
             afresh.start(frame);
@@ -1424,6 +1428,7 @@ int main(int argc, char** argv) {
             sharing.start();
             mobile.start();
             if (open.starts_with("ask:")) { if (g_ask_open) g_ask_open(open); }
+            else if (settings::Installed::isPackage(open)) installed.package(open);
             else frame.open(open);
             if (g_load_folders) g_load_folders();
 
@@ -1486,6 +1491,7 @@ int main(int argc, char** argv) {
                                   a11y_text_seg, scale_seg, nightshift_sw](const XBusMessage& bcast) {
                 moved.heard(bcast);
                 installed.heard(bcast);
+                signing.heard(bcast);
                 advanced.heard(bcast);
                 accounts.heard(bcast);
                 notices.heard(bcast);

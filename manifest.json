@@ -8,5 +8,5 @@
     "com.freebsdx.permission.UI",
     "com.freebsdx.permission.POWER_READ"
   ],
-  "mime_types": []
+  "mime_types": ["application/x-xpkg"]
 }

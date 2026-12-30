@@ -1,6 +1,7 @@
 #include "installed.h"
 #include "xkit/application.h"
 #include "xkit/dialog.h"
+#include "xkit/file_dialog.h"
 #include "xkit/translator.h"
 #include <format>
 
@@ -34,7 +35,18 @@ std::string Installed::bytes(uint64_t n) {
 Section Installed::section() {
     rows_->setCrossAxisAlignment(CrossAxisAlignment::Stretch);
     rows_->addChild(tile("One moment…", ""));
-    return {"Installed Apps", {{"installed", rows_}}};
+    choose_ = button("Choose a file…", [this] {
+        if (!g_bus) return;
+        XFileDialog::pickToOpen(*g_bus, tr("Choose an app's package (.xpkg)"), "", [this](XFileDialog::Picked p) {
+            if (!p.path.empty()) package(p.path);
+        });
+    }, tr("Choose a file to install an app from"));
+    says_ = text("From an .xpkg file. Opening one in Files does the same.", textSize(TextRole::Body));
+    says_->setWrap(true);
+    auto install = std::make_shared<ListTileWidget>();
+    install->setTitle(text("Install an App", textSize(TextRole::Subtitle))).setSubtitle(says_);
+    install->setTrailing(choose_);
+    return {"Installed Apps", {{"install", install}, {"installed", rows_}}};
 }
 
 void Installed::start(Frame& frame) {
@@ -43,9 +55,91 @@ void Installed::start(Frame& frame) {
 }
 
 void Installed::heard(const XBusMessage& m) {
-    // An install or an uninstall done (by Settings, the App Manager or xpkg): asked again.
+    // An install or an uninstall done (by Settings or Start): asked again.
     if (!is(m, "AppManager", AppManagerOpcode::InstallProgress)) return;
-    if (as<AppInstallProgress>(m).status_ != 0) ask();
+    const auto p = as<AppInstallProgress>(m);
+    if (installing_) {
+        const std::string what = inWords(str(p.message_));
+        say(what);
+        if (p.status_ != 0) {
+            installing_ = false;
+            choose_->setDisabled(false);
+            if (p.status_ == 1) XApplication::announce(what);
+            else Dialog::alert(tr("It wasn't installed"), what);
+        }
+    }
+    if (p.status_ != 0) ask();
+}
+
+// What the desktop says of an install, in the person's language: it says it in English, some
+// with a name or a path in it.
+std::string Installed::inWords(const std::string& s) {
+    for (const char* form : {"{0} installed successfully.", "{0} uninstalled.", "Installing {0}…", "Removing {0}…", "Locating {0}…", "File not found: {0}", "App not found: {0}",
+                             "Copy failed: {0}", "Removal failed: {0}", "Signature OK — {0}", "Signature verification failed: {0}", "Invalid or missing manifest.json in {0}"}) {
+        const std::string f = form;
+        const size_t at = f.find("{0}");
+        const std::string before = f.substr(0, at), after = f.substr(at + 3);
+        if (s.size() > before.size() + after.size() && s.starts_with(before) && s.ends_with(after))
+            return trf(f, {s.substr(before.size(), s.size() - before.size() - after.size())});
+    }
+    return tr(s);
+}
+
+void Installed::say(const std::string& what) {
+    says_->setText(what);
+    XApplication::requestFrame();
+}
+
+void Installed::package(const std::string& path) {
+    if (frame_) frame_->open("install");
+    if (installing_) { Dialog::alert(tr("Another app is being installed"), tr("Open this one again when it's done.")); return; }
+    AppInstallRequest r{};
+    if (path.size() >= sizeof(r.path_)) {        // (cut short it'd be another file, or none)
+        Dialog::alert(tr("It can't be installed from there"), tr("The path is too long. Move the file to a folder nearer the top."));
+        return;
+    }
+    put(r.path_, path);
+    say(tr("Looking at the package…"));
+    call("AppManager", AppManagerOpcode::Inspect, r, [this, path, mine = ++looking_](const XBusMessage& m) {
+        if (mine != looking_) return;            // (another was opened since)
+        say(tr("From an .xpkg file. Opening one in Files does the same."));
+        question(path, as<AppPackageInfo>(m));
+    });
+}
+
+void Installed::question(const std::string& path, const AppPackageInfo& p) {
+    const std::string file = path.substr(path.rfind('/') + 1), name = str(p.name_), version = str(p.version_), there = str(p.there_);
+    if (p.state_ != AppPackageState::Fine) {
+        Dialog::alert(trf("“{0}” can't be installed", {file}),
+                      tr(p.state_ == AppPackageState::Gone ? "The file isn't there any more."
+                         : p.state_ == AppPackageState::Ours ? "It says it's one of the desktop's own apps, and it isn't."
+                                                             : "There's no app in it, or the file is damaged."));
+        return;
+    }
+    const std::string signer = str(p.signer_);
+    const std::string who = p.signed_ == AppPackageSigned::Trusted
+                                ? signer.empty() ? tr("It's signed with a key you trust.") : trf("It's signed with a key you trust: {0}.", {signer})
+                            : p.signed_ == AppPackageSigned::Unknown ? tr("It's signed, but not with a key you trust.")
+                                                                     : tr("It isn't signed, so there's no telling who made it.");
+    // (Its identifier too: that's which app it is. A name can be anyone's.)
+    const std::string what = trf("Version {0} · {1} · {2}", {version.empty() ? "?" : version, bytes(p.bytes_), str(p.identifier_)});
+    if (p.only_signed_ && p.signed_ != AppPackageSigned::Trusted) {
+        Dialog::alert(trf("{0} can't be installed", {name}),
+                      what + "\n\n" + who + " " + tr("Only signed packages may be installed here. That's set under App Signing."));
+        return;
+    }
+    const std::string careful = p.signed_ == AppPackageSigned::Trusted ? "" : " " + tr("Install it only if you trust where it came from.");
+    const std::string title = there.empty() ? trf("Install {0}?", {name})
+                              : there == version ? trf("Install {0} again?", {name})
+                                                 : trf("Replace {0} {1} with {2}?", {name, there, version.empty() ? "?" : version});
+    Dialog::confirm(title, what + "\n\n" + who + careful, tr(there.empty() || there == version ? "Install" : "Replace"), [this, path, name] {
+        AppInstallRequest r{};
+        put(r.path_, path);
+        installing_ = true;
+        choose_->setDisabled(true);
+        say(trf("Installing {0}…", {name}));
+        call("AppManager", AppManagerOpcode::Install, r);   // (how it goes: InstallProgress)
+    });
 }
 
 void Installed::ask() { askFrom(0, ++asked_); }
