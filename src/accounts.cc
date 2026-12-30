@@ -295,6 +295,19 @@ Page Accounts::page() {
     disk_says_ = text("", textSize(TextRole::Body));
     disk_says_->setVisibility(false);
 
+    // ── The sharing password ── (other computers ask for it, for the folders you share)
+    sharing_state_ = text("", textSize(TextRole::Body));
+    sharing_current_ = field("Your sign-in password", true);
+    sharing_next_ = field("New sharing password", true);
+    sharing_again_ = field("New sharing password again", true);
+    set_sharing_ = button("Set Sharing Password", [this] { setSharingPassword(false); });
+    remove_sharing_ = button("Remove", [this] { setSharingPassword(true); }, 90);
+    remove_sharing_->setAccessibilityLabel(fbx::xkit::tr("Remove your sharing password"));
+    remove_sharing_->setVisibility(false);
+    sharing_again_->setOnSubmit([this](const std::string&) { setSharingPassword(false); });
+    sharing_says_ = text("", textSize(TextRole::Body));
+    sharing_says_->setVisibility(false);
+
     // ── Other people ──
     people_rows_ = column({}, 8);
     new_login_ = field("User name, like sam", false);
@@ -317,6 +330,12 @@ Page Accounts::page() {
         }},
         {"Password", {
             {"password", column({current_, next_, again_, line({change_password_, password_says_})}, 8)},
+        }},
+        {"Sharing Password", {
+            {"sharingpassword", column({text("Other computers ask for it when they open a folder you share. Keep it apart from your "
+                                             "sign-in password, which then never has to be typed anywhere else.", textSize(TextRole::Body)),
+                                        sharing_state_, sharing_current_, sharing_next_, sharing_again_,
+                                        line({set_sharing_, remove_sharing_, sharing_says_})}, 8)},
         }},
         {"Encrypted Disk", {
             {"diskpassword", column({text("This computer asks for the disk's password each time it starts, on a US keyboard.", textSize(TextRole::Body)),
@@ -351,6 +370,9 @@ void Accounts::showMe(const AccountPerson& me) {
     me_row_->addChild(column({me_name_, me_kind_}, 4));
     if (name_->text().empty()) name_->setText(str(me.full_name_));
     add_form_->setVisibility(me.admin_ != 0);
+    call(kService, AccountsOpcode::SharingPassword, AccountPasswordRequest{}, [this](const XBusMessage& m) {
+        showSharing(as<AccountResult>(m).result_ == 0);
+    });
     if (me.admin_)
         call(kService, AccountsOpcode::DiskPassword, AccountPasswordRequest{}, [this](const XBusMessage& m) {
             if (frame_) frame_->hide("diskpassword", as<AccountResult>(m).result_ != 0);
@@ -444,6 +466,43 @@ void Accounts::changeDiskPassword() {
                       : res == -EIO      ? "It couldn't be changed. The current password still opens the disk."
                       : res == -EILSEQ   ? "Something went wrong. Copy your files to another disk before you restart this computer."
                                          : why(res));
+    });
+    ::explicit_bzero(&r, sizeof(r));
+}
+
+void Accounts::showSharing(bool has) {
+    sharing_state_->setText(fbx::xkit::tr(has ? "You have a sharing password." : "You have no sharing password yet."));
+    set_sharing_->setText(fbx::xkit::tr(has ? "Change Sharing Password" : "Set Sharing Password"));
+    remove_sharing_->setVisibility(has);
+    XApplication::requestFrame();
+}
+
+void Accounts::setSharingPassword(bool remove) {
+    const std::string cur = sharing_current_->text(), a = sharing_next_->text(), b = sharing_again_->text();
+    if (cur.empty()) { say(sharing_says_, "Type your sign-in password."); return; }
+    if (!remove) {
+        if (const auto p = passwordProblem(a, b); !p.empty()) { say(sharing_says_, p); return; }
+        if (a == cur) { say(sharing_says_, "Choose one that isn't your sign-in password."); return; }
+    }
+    if (cur.size() > 127) { say(sharing_says_, why(-EACCES)); return; }
+    AccountPasswordRequest r{};
+    put(r.current_, cur);
+    if (!remove) put(r.next_, a);
+    set_sharing_->setEnabled(false);
+    remove_sharing_->setEnabled(false);
+    say(sharing_says_, "Checking…");
+    call(kService, AccountsOpcode::SharingPassword, r, [this, remove](const XBusMessage& m) {
+        const int32_t res = as<AccountResult>(m).result_;
+        set_sharing_->setEnabled(true);
+        remove_sharing_->setEnabled(true);
+        sharing_current_->setText(fbx::xkit::tr(""));
+        if (res == 0) {
+            sharing_next_->setText(fbx::xkit::tr(""));
+            sharing_again_->setText(fbx::xkit::tr(""));
+            showSharing(!remove);
+        }
+        say(sharing_says_, res == 0 ? (remove ? "Your sharing password has been removed." : "Your sharing password has been set.")
+                                    : res == -EACCES ? "Your sign-in password isn't right." : why(res));
     });
     ::explicit_bzero(&r, sizeof(r));
 }

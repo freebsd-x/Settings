@@ -24,6 +24,8 @@ private:
     void changePassword();
     void addPerson();
     void changeDiskPassword();
+    void setSharingPassword(bool remove);
+    void showSharing(bool has);
     void removePerson(const std::string& login, const std::string& name);
     [[nodiscard]] W pictureOf(const std::string& path, const std::string& name, float size) const;
     static std::string why(int32_t result);
@@ -36,10 +38,11 @@ private:
 
     std::shared_ptr<FlexRow> me_row_;
     std::shared_ptr<FlexColumn> people_rows_, add_form_;
-    std::shared_ptr<TextWidget> me_name_, me_kind_, picture_says_, name_says_, password_says_, people_says_, add_says_, disk_says_;
-    std::shared_ptr<TextInputWidget> name_, current_, next_, again_, new_login_, new_name_, new_password_, new_again_, disk_current_, disk_next_, disk_again_;
+    std::shared_ptr<TextWidget> me_name_, me_kind_, picture_says_, name_says_, password_says_, people_says_, add_says_, disk_says_, sharing_says_, sharing_state_;
+    std::shared_ptr<TextInputWidget> name_, current_, next_, again_, new_login_, new_name_, new_password_, new_again_, disk_current_, disk_next_, disk_again_,
+        sharing_current_, sharing_next_, sharing_again_;
     std::shared_ptr<SwitchWidget> new_admin_;
-    std::shared_ptr<ButtonWidget> change_password_, add_, change_disk_;
+    std::shared_ptr<ButtonWidget> change_password_, add_, change_disk_, set_sharing_, remove_sharing_;
 };
 
 }  // namespace settings

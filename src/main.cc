@@ -14,6 +14,7 @@
 #include "installed.h"
 #include "licences.h"
 #include "printers.h"
+#include "sharing.h"
 #include "afresh.h"
 #include "shared/protocol.h"
 #include <sys/utsname.h>
@@ -1206,6 +1207,7 @@ int main(int argc, char** argv) {
     static settings::Screens screens;
     static settings::Licences licences;
     static settings::Printers printers;
+    static settings::Sharing sharing;
     static settings::Afresh afresh;
     static settings::Notices notices;
     static settings::Sound sound;
@@ -1221,6 +1223,7 @@ int main(int argc, char** argv) {
         {"network", ICON_NETWORK, "Network", and_then({{"Wi-Fi", {{"wifi", tile_wifi}, {"", tile_networks}}}, {"VPN", {{"vpn", tile_vpn}, {"", tile_vpn_import}}}}, advanced.network())},
         {"bluetooth", ICON_HEADPHONES, "Bluetooth", {{"", {{"", tile_bt}, {"", tile_bt_scan}}}}},
         printers.page(),
+        sharing.page(),
         {"display", ICON_MONITOR, "Display", {screens.section(), {"", {{"brightness", tile_brightness}, {"nightshift", tile_nightshift}, {"scale", tile_scale}, {"refresh", tile_rate}, {"vrr", tile_vrr}, {"hdr", tile_hdr}}}, advanced.display()}},
         {"appearance", ICON_HALF, "Appearance", {{"Colours", {{"darkmode", tile_dark}, {"accent", tile_accent}}}, {"Font", {{"font", tile_font}}},
                                             {"Wallpaper", {{"wallpaper", tile_wallpaper}, {"", wallpaper_fit}, {"", wallpaper_btn_row}}}, advanced.rotation(), multitasking.taskbar()}},
@@ -1407,6 +1410,7 @@ int main(int argc, char** argv) {
             notices.start();
             sound.start();
             printers.start();
+            sharing.start();
             if (open.starts_with("ask:")) { if (g_ask_open) g_ask_open(open); }
             else frame.open(open);
             if (g_load_folders) g_load_folders();
