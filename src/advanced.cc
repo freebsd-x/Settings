@@ -237,12 +237,13 @@ Page Advanced::page() {
             const std::string name = str(e.name_);
             BeActionRequest r{};
             put(r.name_, name);
+            r.entry_id_ = e.entry_id_;
             auto what = line({});
             if (!e.next_boot_) what->addChild(button("Use Next", asks(fbx::xkit::trf("Start from {0}?", {name}), "The next time the computer starts, it starts from this copy. What's running now stays as it is.", "Use Next",
                                                                       [r] { call("BootEnv", BeOpcode::ActivateBE, r); }), fbx::xkit::trf("Use {0} next time", {name})));
             if (!e.next_boot_ && !e.active_) what->addChild(button("Delete", asks(fbx::xkit::trf("Delete {0}?", {name}), "This copy of the system is gone then. It can't be undone.", "Delete",
                                                                                   [r] { call("BootEnv", BeOpcode::DeleteBE, r); }), fbx::xkit::trf("Delete {0}", {name})));
-            add(l, name, tile(name, joined({str(e.created_), e.active_ ? fbx::xkit::tr("In use now") : "", e.next_boot_ ? fbx::xkit::tr("Used next time") : ""}), what));
+            add(l, std::to_string(e.entry_id_) + name, tile(name, joined({str(e.created_), e.active_ ? fbx::xkit::tr("In use now") : "", e.next_boot_ ? fbx::xkit::tr("Used next time") : ""}), what));
         });
     });
     auto modules = listed("modules", "Kernel modules", "Drivers and other parts of the system's core", "None.", [this] {
@@ -293,7 +294,8 @@ Page Advanced::page() {
         entries<EnvVarPage>("env", "EnvVars", EnvVarOpcode::ListVars, [](const EnvVarEntry& e, List& l) {
             EnvUnsetRequest r{};
             put(r.key_, str(e.key_));
-            add(l, str(e.key_), tile(str(e.key_), str(e.value_), e.readonly_ ? nullptr : button("Remove", [r] { call("EnvVars", EnvVarOpcode::UnsetVar, r); }, fbx::xkit::trf("Remove {0}", {str(e.key_)}))));
+            r.entry_id_ = e.entry_id_;
+            add(l, std::to_string(e.entry_id_) + str(e.key_), tile(str(e.key_), str(e.value_), e.readonly_ ? nullptr : button("Remove", [r] { call("EnvVars", EnvVarOpcode::UnsetVar, r); }, fbx::xkit::trf("Remove {0}", {str(e.key_)}))));
         });
     });
 
