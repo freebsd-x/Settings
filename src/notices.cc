@@ -169,7 +169,7 @@ W Notices::interrupting() {
             config("shell.interrupt", all);
             askInterrupting();
         });
-        on->setAccessibilityLabel(fbx::xkit::trf("{0} may interrupt", {s.name}));
+        on->setAccessibilityLabel(fbx::xkit::trf("{0} may interrupt", {fbx::xkit::tr(s.name)}));
         in.push_back(keyed(s.name, tile(s.name, "", on)));
     }
     return list(std::move(in));
@@ -179,7 +179,7 @@ W Notices::sounds() {
     Widgets in;
     for (const NotifSoundPage& p : sounds_) {
         const std::string app = str(p.app_name_);
-        in.push_back(keyed(app, tile(app, "", menu({"Normal", "Chime", "Ping", "None"}, p.sound_id_, fbx::xkit::trf("Sound of {0}", {app}), [this, app](int i) {
+        in.push_back(keyed(app, tile(app, "", menu({"Normal", "Chime", "Ping", "None"}, p.sound_id_, fbx::xkit::trf("Sound of {0}", {fbx::xkit::tr(app)}), [this, app](int i) {
             NotifSoundRequest r{};
             put(r.app_name_, app);
             r.sound_id_ = static_cast<uint32_t>(i);
