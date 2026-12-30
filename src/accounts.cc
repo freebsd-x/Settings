@@ -1,3 +1,4 @@
+#include "xserver/pin.h"
 #include "accounts.h"
 #include "xkit/translator.h"
 #include "shared/icons.h"
@@ -308,6 +309,19 @@ Page Accounts::page() {
     sharing_says_ = text("", textSize(TextRole::Body));
     sharing_says_->setVisibility(false);
 
+    // ── The PIN ── (this computer alone: xsessiond keeps it, pin.h)
+    pin_state_ = text("", textSize(TextRole::Body));
+    pin_current_ = field("Your password", true);
+    pin_next_ = field("New PIN, 4 to 12 digits", true);
+    pin_again_ = field("New PIN again", true);
+    set_pin_ = button("Set Up PIN", [this] { setPin(false); });
+    remove_pin_ = button("Remove", [this] { setPin(true); }, 90);
+    remove_pin_->setAccessibilityLabel(fbx::xkit::tr("Remove your PIN"));
+    remove_pin_->setVisibility(false);
+    pin_again_->setOnSubmit([this](const std::string&) { setPin(false); });
+    pin_says_ = text("", textSize(TextRole::Body));
+    pin_says_->setVisibility(false);
+
     // ── Other people ──
     people_rows_ = column({}, 8);
     new_login_ = field("User name, like sam", false);
@@ -330,6 +344,17 @@ Page Accounts::page() {
         }},
         {"Password", {
             {"password", column({current_, next_, again_, line({change_password_, password_says_})}, 8)},
+        }},
+        {"PIN", {
+            {"pin", column({text("A PIN unlocks this computer in place of your password, on the lock screen and the sign-in "
+                                 "screen. It's for this computer alone: it never leaves it, and other computers can't use it.",
+                                 textSize(TextRole::Body)),
+                            text("Your password is still asked for after a restart, after 5 wrong PINs, once a week, and "
+                                 "for an administrator's changes. Someone who can read this computer's disk could guess a "
+                                 "short PIN: it saves typing at home, it doesn't protect the computer by itself.",
+                                 textSize(TextRole::Body)),
+                            pin_state_, pin_current_, pin_next_, pin_again_,
+                            line({set_pin_, remove_pin_, pin_says_})}, 8)},
         }},
         {"Sharing Password", {
             {"sharingpassword", column({text("Other computers ask for it when they open a folder you share. Keep it apart from your "
@@ -372,6 +397,9 @@ void Accounts::showMe(const AccountPerson& me) {
     add_form_->setVisibility(me.admin_ != 0);
     call(kService, AccountsOpcode::SharingPassword, AccountPasswordRequest{}, [this](const XBusMessage& m) {
         showSharing(as<AccountResult>(m).result_ == 0);
+    });
+    call(kService, AccountsOpcode::Pin, AccountPasswordRequest{}, [this](const XBusMessage& m) {
+        showPin(as<AccountResult>(m).result_ == 0);
     });
     if (me.admin_)
         call(kService, AccountsOpcode::DiskPassword, AccountPasswordRequest{}, [this](const XBusMessage& m) {
@@ -503,6 +531,43 @@ void Accounts::setSharingPassword(bool remove) {
         }
         say(sharing_says_, res == 0 ? (remove ? "Your sharing password has been removed." : "Your sharing password has been set.")
                                     : res == -EACCES ? "Your sign-in password isn't right." : why(res));
+    });
+    ::explicit_bzero(&r, sizeof(r));
+}
+
+void Accounts::showPin(bool has) {
+    pin_state_->setText(fbx::xkit::tr(has ? "You have a PIN." : "You have no PIN."));
+    set_pin_->setText(fbx::xkit::tr(has ? "Change PIN" : "Set Up PIN"));
+    remove_pin_->setVisibility(has);
+    XApplication::requestFrame();
+}
+
+void Accounts::setPin(bool remove) {
+    const std::string cur = pin_current_->text(), a = pin_next_->text(), b = pin_again_->text();
+    if (cur.empty()) { say(pin_says_, "Type your password."); return; }
+    if (!remove) {
+        if (!fbx::xserver::pin::valid(a)) { say(pin_says_, "A PIN is 4 to 12 digits."); return; }
+        if (a != b) { say(pin_says_, "The two PINs aren't the same."); return; }
+    }
+    if (cur.size() > 127) { say(pin_says_, "Your password isn't right."); return; }
+    AccountPasswordRequest r{};
+    put(r.current_, cur);
+    if (!remove) put(r.next_, a);
+    set_pin_->setEnabled(false);
+    remove_pin_->setEnabled(false);
+    say(pin_says_, "Checking…");
+    call(kService, AccountsOpcode::Pin, r, [this, remove](const XBusMessage& m) {
+        const int32_t res = as<AccountResult>(m).result_;
+        set_pin_->setEnabled(true);
+        remove_pin_->setEnabled(true);
+        pin_current_->setText(fbx::xkit::tr(""));
+        if (res == 0) {
+            pin_next_->setText(fbx::xkit::tr(""));
+            pin_again_->setText(fbx::xkit::tr(""));
+            showPin(!remove);
+        }
+        say(pin_says_, res == 0 ? (remove ? "Your PIN has been removed." : "Your PIN has been set.")
+                                : res == -EACCES ? "Your password isn't right." : why(res));
     });
     ::explicit_bzero(&r, sizeof(r));
 }
