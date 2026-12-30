@@ -816,6 +816,7 @@ int main(int argc, char** argv) {
 
     // Under the list: "Scanning…" from Scan until the adapter says the scan is over.
     auto bt_scan_note = std::make_shared<TextWidget>("", textSize(TextRole::Body));
+    bt_scan_note->setWrap(true);
     g_bt_note = [bt_scan_note](const std::string& why) { bt_scan_note->setText(why); };
     g_bt_state = [bt_scan_note, bt_sw](const BluetoothState& st) {
         bt_sw->setValue(st.enabled_ != 0);
@@ -1497,11 +1498,15 @@ int main(int argc, char** argv) {
                     } else if (op == static_cast<uint32_t>(BluetoothOpcode::PairingDone)) {
                         BluetoothPairingDone done{};
                         std::memcpy(&done, bcast.payload_, sizeof(done));
-                        if (done.result_ != 0 && g_bt_note)
-                            g_bt_note(fbx::xkit::tr(done.result_ == -EHOSTDOWN
+                        if (g_bt_note)
+                            g_bt_note(done.result_ == 0 ? "" : fbx::xkit::tr(done.result_ == -EHOSTDOWN
                                 ? "It didn't answer. Is it on, near, and ready to pair?"
                                 : "It wouldn't pair. Put it in pairing mode and try again."));
                         if (g_load_bt_devices) g_load_bt_devices();
+                    } else if (op == static_cast<uint32_t>(BluetoothOpcode::PairingCode)) {
+                        auto code = settings::as<BluetoothPairingCode>(bcast);
+                        code.code_[sizeof(code.code_) - 1] = '\0';
+                        if (g_bt_note) g_bt_note(fbx::xkit::trf("Type {0} on the keyboard, then press Enter.", {code.code_}));
                     } else if (op == static_cast<uint32_t>(BluetoothOpcode::StateChanged)) {
                         BluetoothState st{};
                         std::memcpy(&st, bcast.payload_, sizeof(st));
