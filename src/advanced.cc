@@ -187,7 +187,7 @@ Page Advanced::page() {
     dns_ = field("First server, as 9.9.9.9", 200);
     dns2_ = field("Second server", 200);
     auto dns_save = button("Save", [this] {
-        if (dns_->text().empty()) { Dialog::alert("The servers aren't saved", "The first one needs an address."); return; }
+        if (dns_->text().empty() && !dns2_->text().empty()) { Dialog::alert("The servers aren't saved", "The first one needs an address."); return; }
         DnsResolverConfig c = dns_now_;
         if (!fits(c.primary_, dns_->text()) || !fits(c.secondary_, dns2_->text())) return;
         call("DnsConfig", DnsConfigOpcode::SetConfig, c);
@@ -350,7 +350,7 @@ Page Advanced::page() {
         {"", {{"", tile("For people who know what these do", "A wrong setting here can cut off the network, or stop something you need.")}}},
         {"Network", {{"firewall", firewall_row_},
                      {"", tile("Block everything coming in", "In an emergency, or on a network you don't trust", block)},
-                     {"dns", choice("Name servers (DNS)", column({text("They find the address for a name such as freebsd.org", textSize(TextRole::Body)), line({dns_, dns2_, dns_save})}))},
+                     {"dns", choice("Name servers (DNS)", column({text("They find the address for a name such as freebsd.org. Leave both empty to use the network's own.", textSize(TextRole::Body)), line({dns_, dns2_, dns_save})}))},
                      {"adblock", adblock_row_},
                      {"proxy", choice("Proxy", column({text("For apps started after this. Not every app uses it.", textSize(TextRole::Body)), proxy_, line({proxy_host_, proxy_port_}), line({proxy_not_, proxy_save})}))},
                      {"ntp", ntp_row_},
