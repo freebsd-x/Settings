@@ -13,7 +13,7 @@ public:
     void start();                                // there's a connection
 
 private:
-    struct One { std::string name, path; bool writable = false; };
+    struct One { std::string name, path; bool writable = false, mine = false; };
     [[nodiscard]] W folders();
     void ask(uint32_t index = 0, std::vector<One> got = {});
     void change(const One& one, bool stop);

@@ -63,7 +63,7 @@ void Sharing::ask(uint32_t index, std::vector<One> got) {
     call(kService, SharingOpcode::List, index, [this, index, got](const XBusMessage& m) mutable {
         const auto e = as<SharingEntry>(m);
         if (e.result_ == 0 && index < 64) {
-            got.push_back({str(e.name_), str(e.path_), e.writable_ != 0});
+            got.push_back({str(e.name_), str(e.path_), e.writable_ != 0, e.mine_ != 0});
             if (got.size() < e.total_) { ask(index + 1, std::move(got)); return; }
         }
         known_ = true;
@@ -78,6 +78,7 @@ void Sharing::change(const One& one, bool stop) {
     std::strncpy(f.name_, one.name.c_str(), sizeof(f.name_) - 1);
     std::strncpy(f.path_, one.path.c_str(), sizeof(f.path_) - 1);
     f.writable_ = one.writable ? 1 : 0;
+    f.mine_ = one.mine ? 1 : 0;
     busy_ = one.name;
     says_.clear();
     if (folders_row_) folders_row_->rebuild();
@@ -96,14 +97,15 @@ W Sharing::folders() {
     for (const One& s : shared_) {
         auto t = std::make_shared<ListTileWidget>();
         t->setTitle(asItIs(s.name, TextRole::Subtitle));
-        t->setSubtitle(asItIs(s.path + " · " + fbx::xkit::tr(s.writable ? "Others may change it" : "Read only"), TextRole::Body));
+        t->setSubtitle(asItIs(s.path + " · " + fbx::xkit::tr(s.writable ? "Read and write" : "Read only") + " · " +
+                              fbx::xkit::tr(s.mine ? "Only you" : "Anyone with a sharing password"), TextRole::Body));
         // Read only, or read and write: a switch, and the folder stays shared either way.
         auto writable = std::make_shared<SwitchWidget>(s.writable, [this, s](bool on) {
             One changed = s;
             changed.writable = on;
             change(changed, false);
         });
-        writable->setAccessibilityLabel(fbx::xkit::trf("Others may change what's in {0}", {s.name}));
+        writable->setAccessibilityLabel(fbx::xkit::trf("What's in {0} can be changed from other computers", {s.name}));
         auto stop = std::make_shared<ButtonWidget>(fbx::xkit::tr(busy_ == s.name ? "Stopping…" : "Stop Sharing"), [this, s] { change(s, true); });
         stop->setPadding(8);
         stop->setEnabled(busy_.empty());
