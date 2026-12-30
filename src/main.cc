@@ -151,6 +151,14 @@ static std::function<void()> g_load_folders;
 static std::function<void()> g_load_bt_devices;
 static std::function<void(const BluetoothState&)> g_bt_state;
 static std::function<void(const std::string&)> g_bt_note;     // a line under the list: why pairing didn't work
+// Why a VPN's file wasn't added, in the desktop's language.
+static std::string vpnRefusal(std::string_view s) {
+    constexpr std::string_view before = "The system has one named ", after = " already. Rename the file.";
+    if (s.size() > before.size() + after.size() && s.starts_with(before) && s.ends_with(after))
+        return fbx::xkit::trf("The system has one named {0} already. Rename the file.", {s.substr(before.size(), s.size() - before.size() - after.size())});
+    return fbx::xkit::tr(s);
+}
+
 static void askFolder(uint32_t index, std::function<void(const MediaFolderEntry&)> each) {
     if (!g_xbus) return;
     g_xbus->Call("com.freebsdx.MediaFolder", static_cast<uint32_t>(MediaFolderOpcode::List),
@@ -768,7 +776,7 @@ int main(int argc, char** argv) {
                     VpnImportResult st{};
                     std::memcpy(&st, resp.payload_, sizeof(st));
                     st.message_[sizeof(st.message_) - 1] = st.interface_[sizeof(st.interface_) - 1] = '\0';
-                    vpn_import_note->setText(st.failed_ ? std::string(st.message_)
+                    vpn_import_note->setText(st.failed_ ? vpnRefusal(st.message_)
                                                         : fbx::xkit::trf("Added as {0}.", {st.interface_}));
                     if (!st.failed_) vpn_import_input->setText(fbx::xkit::tr(""));
                 });

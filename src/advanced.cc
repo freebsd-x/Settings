@@ -879,7 +879,7 @@ void Advanced::heard(const XBusMessage& m) {
             case DesktopUpdate::Checking:   update_says_->setText(fbx::xkit::tr("Looking for a new version…")); break;
             case DesktopUpdate::Installing: update_says_->setText(fbx::xkit::trf("Installing {0}…", {str(s.available_)})); break;
             case DesktopUpdate::Restart:    update_says_->setText(s.note_[0] != 0 ? fbx::xkit::tr(str(s.note_)) : fbx::xkit::trf("{0} is installed. It starts when the desktop is restarted.", {now})); break;
-            case DesktopUpdate::Failed:     update_says_->setText(str(s.note_)); break;
+            case DesktopUpdate::Failed:     update_says_->setText(fbx::xkit::tr(str(s.note_))); break;
             case DesktopUpdate::UpToDate:   update_says_->setText(joined({fbx::xkit::tr("The newest there is"), now})); break;
             default:                        update_says_->setText(now.empty() ? fbx::xkit::tr("Not looked for a new version yet") : now); break;
         }
