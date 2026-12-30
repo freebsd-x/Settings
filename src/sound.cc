@@ -1,5 +1,8 @@
 #include "sound.h"
 #include "shared/audio_device_icon.h"
+#include <chrono>
+#include <cmath>
+#include <thread>
 
 namespace settings {
 
@@ -37,6 +40,26 @@ W choices(const std::shared_ptr<RadioGroupController>& group, const std::vector<
         rows.push_back(std::make_shared<GestureDetectorWidget>(line(std::move(parts), 0), [group, i](float, float) { group->select(static_cast<int>(i)); }));
     }
     return column(std::move(rows), 0);
+}
+
+// The Test sound, as Windows' Test does: a soft note from the left, then a higher one from the
+// right, so both sides are heard (or found silent). About a second; 44.1 kHz, 16-bit, left and
+// right interleaved, for AudioPlayer::play.
+std::vector<int16_t> testSound() {
+    constexpr double kRate = 44100.0, kNote = 0.42, kGap = 0.08;
+    const size_t note = static_cast<size_t>(kNote * kRate), gap = static_cast<size_t>(kGap * kRate);
+    std::vector<int16_t> out(2 * (2 * note + gap), 0);
+    const auto put = [&](size_t from, double hz, int side) {
+        for (size_t i = 0; i < note; ++i) {
+            const double t = static_cast<double>(i) / kRate;
+            const double swell = std::min({1.0, t / 0.015, (kNote - t) / 0.03}) * std::exp(-4.0 * t);   // (a quick start, a bell's fall, no click at the end)
+            const double v = 0.30 * swell * (std::sin(2 * M_PI * hz * t) + 0.25 * std::sin(4 * M_PI * hz * t)) / 1.25;
+            out[2 * (from + i) + static_cast<size_t>(side)] = static_cast<int16_t>(v * 32767.0);
+        }
+    };
+    put(0, 659.25, 0);             // E5, left
+    put(note + gap, 880.0, 1);     // A5, right
+    return out;
 }
 
 }  // namespace
@@ -89,7 +112,33 @@ W Sound::startup() {
 W Sound::output() {
     std::vector<std::pair<std::string, std::string>> names;
     for (const auto& p : outputs_.all) names.emplace_back(str(p.device_.name_), audioDeviceIcon(p.kind_));
-    return choice("Output Device", names.empty() ? column({text(outputs_.known ? "No output devices" : "—", textSize(TextRole::Body))}, 0) : choices(outputs_.group, names));
+    if (names.empty()) return choice("Output Device", column({text(outputs_.known ? "No output devices" : "—", textSize(TextRole::Body))}, 0));
+    // Test: a short sound on the one chosen (left, then right), to hear that it plays.
+    std::string chosen;
+    for (const auto& p : outputs_.all) if (p.device_.is_default_ & 1u) chosen = str(p.device_.name_);
+    auto press = std::make_shared<ButtonWidget>(fbx::xkit::tr("Test"), [this] { test(); });
+    press->setCursor(CursorShape::Pointer);
+    press->setAccessibilityLabel(chosen.empty() ? fbx::xkit::tr("Test the sound") : fbx::xkit::trf("Test the sound on {0}", {fbx::xkit::tr(chosen)}));
+    return choice("Output Device", column({choices(outputs_.group, names), space(1, 10),
+                                           line({press, text("Plays a short sound, left then right.", textSize(TextRole::Body))}, 10)}, 0));
+}
+
+void Sound::test() {
+    if (!g_bus) return;   // (no connection yet)
+    if (!player_) player_ = std::make_unique<fbx::xkit::AudioPlayer>(*g_bus);
+    static const std::vector<int16_t> sound = testSound();
+    (void)player_->play(sound);   // (a sound playing already is stopped: pressed again, it starts again)
+    // Its stream closed once it's over, so it isn't left among the apps playing, silent. (Played
+    // to its end the mixer closes it itself; this is for when there was nothing to play it on.)
+    const uint32_t mine = ++*tests_;
+    std::weak_ptr<uint32_t> now = tests_;
+    auto* player = player_.get();
+    std::thread([now, mine, player] {
+        std::this_thread::sleep_for(std::chrono::milliseconds(sound.size() / 2 * 1000 / 44100 + 700));
+        XApplication::post([now, mine, player] {
+            if (const auto n = now.lock(); n && *n == mine) player->stop();
+        });
+    }).detach();
 }
 
 // Which input recordings come from: Automatic (a headset's while it's connected, else the

@@ -4,6 +4,8 @@
 // taskbar, a headset that comes) changes what's known, and the rows that show it are said again.
 #include "part.h"
 #include "shared/protocol/audio.h"
+#include "xkit/audio_player.h"
+#include <memory>
 
 namespace settings {
 
@@ -31,6 +33,7 @@ private:
     void ask();                               // for the devices and the apps
     void took(Devices& d, std::vector<fbx::shared::AudioDevicePage> now, int chosen, const std::shared_ptr<Part>& row, std::function<void(int)> choose);
     void choose(fbx::shared::AudioOpcode op, const std::string& path);
+    void test();                              // the Test button: a sound on the output chosen
 
     float volume_ = 0.8f;
     bool  muted_ = false;
@@ -38,6 +41,8 @@ private:
     Devices outputs_, inputs_;
     bool  apps_known_ = false;
     std::vector<fbx::shared::AudioStreamInfo> apps_;
+    std::unique_ptr<fbx::xkit::AudioPlayer> player_;   // (the Test sound's; made when first pressed)
+    std::shared_ptr<uint32_t> tests_ = std::make_shared<uint32_t>(0);   // (each press; an older one's end stops nothing)
     std::shared_ptr<Part> volume_row_, mute_row_, startup_row_, output_row_, input_row_, apps_row_;
 };
 
