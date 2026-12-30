@@ -1,4 +1,5 @@
 #include "advanced.h"
+#include "proxy_address.h"
 #include "xkit/translator.h"
 #include "xkit/local_time.h"
 #include "shared/icons.h"
@@ -178,9 +179,10 @@ Page Advanced::page() {
     auto proxy_save = button("Save", [this] {
         ProxyConfig p = proxy_now_;
         p.mode_ = proxy_->selected() == 1 ? 2 : 0;
-        if (!fits(p.http_host_, proxy_host_->text()) || !fits(p.no_proxy_, proxy_not_->text())) return;
-        const int port = std::atoi(proxy_port_->text().c_str());
-        if (p.mode_ && (!p.http_host_[0] || port < 1 || port > 65535)) {
+        const ProxyAddress to = proxyAddress(proxy_host_->text(), proxy_port_->text());
+        if (!fits(p.http_host_, to.host) || !fits(p.no_proxy_, proxy_not_->text())) return;
+        const int port = std::atoi(to.port.c_str());
+        if (p.mode_ && (!oneHost(to.host) || port < 1 || port > 65535)) {
             Dialog::alert("The proxy isn't saved", "It needs a name or an address, and a port from 1 to 65535.");
             return;
         }

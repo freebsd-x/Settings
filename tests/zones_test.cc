@@ -1,4 +1,5 @@
 // The time zones by their cities, and finding one.
+#include "proxy_address.h"
 #include "zones.h"
 #include <gtest/gtest.h>
 #include <fstream>
@@ -78,4 +79,25 @@ TEST(Zones, TheRealLists) {
     EXPECT_EQ(first("türkiye"), "Europe/Istanbul");
     EXPECT_EQ(first("uk"), "Europe/London");
     for (const auto& one : z) EXPECT_FALSE(one.id != "UTC" && one.country.empty()) << one.id;
+}
+
+// (Another of Settings' lists that's only text: no test of its own for so little.)
+TEST(ProxyAddress, AsItIsPasted) {
+    const auto is = [](const char* host, const char* port, const char* h, const char* p) {
+        const auto a = settings::proxyAddress(host, port);
+        EXPECT_EQ(a.host, h) << host;
+        EXPECT_EQ(a.port, p) << host;
+    };
+    is("proxy.example", "3128", "proxy.example", "3128");
+    is("http://proxy.example:3128/", "", "proxy.example", "3128");
+    is(" proxy.example:3128 ", "8080", "proxy.example", "8080");
+    is("https://10.0.0.1", " 80 ", "10.0.0.1", "80");
+    is("2001:db8::1", "80", "[2001:db8::1]", "80");
+    is("http://[2001:db8::1]:3128", "", "[2001:db8::1]", "3128");
+    is("[2001:db8::1]", "80", "[2001:db8::1]", "80");
+    is("", "", "", "");
+    is("http://", "80", "", "80");
+    is(":", "80", "", "80");
+    EXPECT_TRUE(settings::oneHost("proxy.example"));
+    for (const char* no : {"", "a b", "proxy.example/path", "me@proxy.example"}) EXPECT_FALSE(settings::oneHost(no)) << no;
 }
