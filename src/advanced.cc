@@ -5,6 +5,9 @@
 #include "xkit/application.h"
 #include "xkit/dialog.h"
 #include <algorithm>
+#include <arpa/inet.h>
+#include <netinet/in.h>
+#include <sys/socket.h>
 #include <cmath>
 #include <ctime>
 #include <format>
@@ -190,6 +193,12 @@ Page Advanced::page() {
         if (dns_->text().empty() && !dns2_->text().empty()) { Dialog::alert("The servers aren't saved", "The first one needs an address."); return; }
         DnsResolverConfig c = dns_now_;
         if (!fits(c.primary_, dns_->text()) || !fits(c.secondary_, dns2_->text())) return;
+        for (const std::string& s : {dns_->text(), dns2_->text()}) {
+            in6_addr to;                                           // (room for either kind)
+            if (s.empty() || ::inet_pton(AF_INET, s.c_str(), &to) == 1 || ::inet_pton(AF_INET6, s.c_str(), &to) == 1) continue;
+            Dialog::alert("The servers aren't saved", "One of them isn't a valid address.");
+            return;
+        }
         call("DnsConfig", DnsConfigOpcode::SetConfig, c);
     }, "Save the name servers");
     const auto part = [this](W (Advanced::*what)()) { return std::make_shared<Part>([this, what] { return (this->*what)(); }); };
