@@ -67,6 +67,7 @@ std::string why(int32_t r, bool unlocking) {
     case 0:            return "";
     case EINVAL:       return fbx::xkit::tr(unlocking ? "A SIM card's PIN is 4 to 8 digits."
                                                       : "That access point name can't be used: letters, digits, dots and dashes only.");
+    case EACCES:       return fbx::xkit::tr("That isn't the SIM card's PIN.");
     case ETIMEDOUT:    return fbx::xkit::tr("The mobile network gave no address. Check the access point name your provider gives.");
     case EHOSTUNREACH: return fbx::xkit::tr("The modem gave no address.");
     case ENOTSUP:      return fbx::xkit::tr("This modem can't be used to go online here yet.");
@@ -119,6 +120,7 @@ void Mobile::show(const ModemStatus& st) {
 }
 
 void Mobile::unlock(const std::string& pin) {
+    if (!busy_.empty()) return;                          // (each wrong one brings the card nearer to being blocked)
     ModemPinRequest q{};
     put(q.interface_, str(st_.interface_));
     put(q.pin_, pin);
@@ -129,7 +131,7 @@ void Mobile::unlock(const std::string& pin) {
     call(kService, ModemOpcode::EnterPin, q, [this](const XBusMessage& m) {
         const auto st = as<ModemStatus>(m);
         busy_.clear();
-        says_ = st.result_ ? why(st.result_, true) : "";
+        says_ = st.result_ ? why(st.result_, true) : st.sim_ == kSimReady ? fbx::xkit::tr("The SIM card is unlocked.") : "";
         show(st);
     });
     ::explicit_bzero(&q, sizeof(q));
