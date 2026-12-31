@@ -678,14 +678,10 @@ int main(int argc, char** argv) {
             network_list_col->addChild(std::make_shared<TextWidget>(fbx::xkit::tr("Nothing found"), textSize(TextRole::Body)));
         if (pg.valid_) {
             const auto& net = pg.network_;
-            // Signal bars: > -50 = 4, > -65 = 3, > -80 = 2, else 1
-            int bars = (net.signal_strength_ > -50) ? 4 :
-                       (net.signal_strength_ > -65) ? 3 :
-                       (net.signal_strength_ > -80) ? 2 : 1;
-            std::string bar_str(bars, '#');
-            bar_str += std::string(4 - bars, '-');
-            std::string lock = net.is_secure_ ? " " ICON_LOCK : "";
-            std::string label = std::string(net.ssid_) + "  " + bar_str + lock;
+            // How strong, as the taskbar's own shows it; then the name, and whether it's locked.
+            const int dbm = net.signal_strength_;
+            const std::string signal = fbx::shared::iconAt(ICON_WIFI, dbm > -50 ? 1.0 : dbm > -65 ? 0.67 : dbm > -80 ? 0.34 : 0.0);
+            const std::string label = signal + "  " + net.ssid_ + (net.is_secure_ ? "  " ICON_LOCK : "");
             auto ssid_btn = std::make_shared<ButtonWidget>(label,
                 [selected_ssid, passphrase_input, passphrase_part, connect_note, show_passphrase, net]() {
                     *selected_ssid = net.ssid_;
