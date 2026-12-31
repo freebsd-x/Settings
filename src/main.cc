@@ -15,6 +15,7 @@
 #include "licences.h"
 #include "printers.h"
 #include "sharing.h"
+#include "mobile.h"
 #include "afresh.h"
 #include "shared/protocol.h"
 #include <sys/utsname.h>
@@ -1217,6 +1218,7 @@ int main(int argc, char** argv) {
     static settings::Licences licences;
     static settings::Printers printers;
     static settings::Sharing sharing;
+    static settings::Mobile mobile;
     static settings::Afresh afresh;
     static settings::Notices notices;
     static settings::Sound sound;
@@ -1229,7 +1231,7 @@ int main(int argc, char** argv) {
         return p;
     };
     static settings::Frame frame({
-        {"network", ICON_NETWORK, "Network", and_then({{"Wi-Fi", {{"wifi", tile_wifi}, {"", tile_networks}}}, {"VPN", {{"vpn", tile_vpn}, {"", tile_vpn_import}}}}, advanced.network())},
+        {"network", ICON_NETWORK, "Network", and_then({{"Wi-Fi", {{"wifi", tile_wifi}, {"", tile_networks}}}, mobile.section(), {"VPN", {{"vpn", tile_vpn}, {"", tile_vpn_import}}}}, advanced.network())},
         {"bluetooth", ICON_HEADPHONES, "Bluetooth", {{"", {{"", tile_bt}, {"", tile_bt_scan}}}}},
         printers.page(),
         sharing.page(),
@@ -1420,6 +1422,7 @@ int main(int argc, char** argv) {
             sound.start();
             printers.start();
             sharing.start();
+            mobile.start();
             if (open.starts_with("ask:")) { if (g_ask_open) g_ask_open(open); }
             else frame.open(open);
             if (g_load_folders) g_load_folders();
@@ -1487,6 +1490,7 @@ int main(int argc, char** argv) {
                 accounts.heard(bcast);
                 notices.heard(bcast);
                 sound.heard(bcast);
+                mobile.heard(bcast);
                 std::string svc(bcast.service_name_);
                 uint32_t op = bcast.opcode_;
 
