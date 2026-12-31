@@ -2,6 +2,9 @@
 
 #include <cerrno>
 #include <cstring>
+#include <ctime>
+
+#include "xkit/file_names.h"
 
 namespace settings {
 
@@ -205,6 +208,11 @@ W Mobile::now() {
         under.push_back(words("This modem shows its signal and network here, but going online through a modem of its kind isn't possible yet."));
     } else if (st_.kind_ == kCard) {
         under.push_back(words("This modem works as a network card: it connects by itself, and the access point is set in the modem, often on its own web page."));
+    }
+    if (st_.used_month_ || st_.connected_) {
+        std::string used = fbx::xkit::trf("Data used this month: {0}", {files::size(st_.used_month_)});
+        if (st_.connected_) used += " · " + fbx::xkit::trf("{0} since connecting", {files::size(st_.used_now_)});
+        under.push_back(asItIs(used, TextRole::Body));
     }
     if (!says_.empty()) under.push_back(asItIs(says_, TextRole::Body));
     if (st_.connected_ || ready)
