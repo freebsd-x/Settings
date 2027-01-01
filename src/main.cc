@@ -18,6 +18,7 @@
 #include "sharing.h"
 #include "mobile.h"
 #include "afresh.h"
+#include "backgrounds.h"
 #include "shared/protocol.h"
 #include <sys/utsname.h>
 #include <algorithm>
@@ -507,6 +508,21 @@ int main(int argc, char** argv) {
 
     auto wallpaper_btn_row = std::make_shared<FlexRow>(std::vector<std::shared_ptr<Widget>>{
         wallpaper_set_btn, std::make_shared<Spacer>(8, 1), wallpaper_clear_btn});
+
+    // The desktop's own pictures, to choose by a click: with the fit there is.
+    auto wallpaper_own = settings::ownBackgrounds([wallpaper_fit](const std::string& path) {
+        if (!g_xbus) return;
+        WallpaperSetRequest req{};
+        if (!settings::fits(req.path_, path)) return;
+        const int idx = wallpaper_fit->selected();
+        req.fit_mode_ = static_cast<uint32_t>(idx >= 0 ? idx : 0);
+        g_xbus->Call("com.freebsdx.Wallpaper",
+            static_cast<uint32_t>(WallpaperOpcode::SetWallpaper),
+            {reinterpret_cast<const uint8_t*>(&req), sizeof(req)},
+            [](const XBusMessage&) {});
+    });
+
+    if (!wallpaper_own) wallpaper_own = std::make_shared<Spacer>(1, 1);   // (none installed)
 
     // Only the path preview goes in the ListTile subtitle; the fit dropdown and
     // the button row are their own full-width section rows. Cramming all three
@@ -1293,7 +1309,7 @@ int main(int argc, char** argv) {
         sharing.page(),
         {"display", ICON_MONITOR, "Display", {screens.section(), {"", {{"brightness", tile_brightness}, {"nightshift", tile_nightshift}, {"scale", tile_scale}, {"refresh", tile_rate}, {"vrr", tile_vrr}, {"hdr", tile_hdr}}}, advanced.display()}},
         {"appearance", ICON_HALF, "Appearance", {{"Colours", {{"darkmode", tile_dark}, {"accent", tile_accent}}}, {"Font", {{"font", tile_font}}},
-                                            {"Wallpaper", {{"wallpaper", tile_wallpaper}, {"", wallpaper_fit}, {"", wallpaper_btn_row}}}, advanced.rotation(), multitasking.taskbar()}},
+                                            {"Wallpaper", {{"wallpaper", tile_wallpaper}, {"", wallpaper_fit}, {"", wallpaper_btn_row}, {"", wallpaper_own}}}, advanced.rotation(), multitasking.taskbar()}},
         multitasking.page(),
         {"sound", ICON_VOLUME, "Sound", and_then({sound.section()}, advanced.sound())},
         {"notifications", ICON_BELL, "Notifications", notices.sections()},
