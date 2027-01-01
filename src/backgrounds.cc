@@ -56,10 +56,10 @@ std::shared_ptr<Widget> ownBackgrounds(std::function<void(const std::string&)> c
         auto img = std::make_shared<ImageWidget>(std::move(small->pixels_), small->width_, small->height_);
         img->setFitMode(ImageFitMode::Cover);
         img->setFixedSize(kWide, kHigh);
-        img->setBorderRadius(6.0f);
+        img->setBorderRadius(radius::control);
         auto tap = std::make_shared<ButtonWidget>(img, [choose, path] { choose(path); });
         tap->setPadding(2);
-        tap->setBorderRadius(8.0f);
+        tap->setBorderRadius(radius::control);      // (nothing of it is drawn: the ring when it has the keys)
         tap->setBackgroundColor(kTransparent);
         tap->setAccessibilityLabel(trf("Use the {0} background", {tr(o.name)}));
         if (!row.empty()) row.push_back(std::make_shared<Spacer>(8, 1));
