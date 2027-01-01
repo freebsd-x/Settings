@@ -153,6 +153,64 @@ static std::function<void()> g_load_folders;
 static std::function<void()> g_load_bt_devices;
 static std::function<void(const BluetoothState&)> g_bt_state;
 static std::function<void(const std::string&)> g_bt_note;     // a line under the list: why pairing didn't work
+
+// Yours first, each with Connect or Disconnect, and Remove; then those a scan found, to pair.
+static void showBluetoothDevices(FlexColumn& list, const std::vector<BluetoothDevice>& all) {
+    using fbx::xkit::tr, fbx::xkit::trf;
+    const auto ask = [](BluetoothOpcode op, const std::string& addr) {
+        if (!g_xbus) return;
+        if (g_bt_note) g_bt_note("");
+        BluetoothDeviceRequest req{};
+        std::strncpy(req.addr_.str_, addr.c_str(), sizeof(req.addr_.str_) - 1);
+        g_xbus->Call("com.freebsdx.Bluetooth", static_cast<uint32_t>(op), {reinterpret_cast<const uint8_t*>(&req), sizeof(req)},
+                     [op](const XBusMessage&) { if (op == BluetoothOpcode::Forget && g_load_bt_devices) g_load_bt_devices(); });
+    };
+    list.clearChildren();
+    for (const bool yours : {true, false}) {
+        bool first = true;
+        for (const auto& dev : all) {
+            if ((dev.paired_ != 0) != yours) continue;
+            if (std::exchange(first, false)) {
+                auto head = std::make_shared<TextWidget>(tr(yours ? "My devices" : "Other devices"), textSize(TextRole::Caption));
+                head->setColor(ThemeRole::TextSecondary);
+                list.addChild(std::make_shared<Spacer>(1, 8));
+                list.addChild(head);
+            }
+            const std::string addr = dev.addr_.str_, name = dev.name_[0] ? dev.name_ : dev.addr_.str_;
+            auto label = std::make_shared<TextWidget>(
+                name + (dev.connected_ ? "  " ICON_DOT : "  " ICON_RING) + (yours ? "  " + tr(dev.connected_ ? "Connected" : "Not connected") : ""),
+                textSize(TextRole::Body));
+            label->setWrap(true);
+            label->setFlexGrow(1.0f);
+            const auto op = dev.connected_ ? BluetoothOpcode::Disconnect : yours ? BluetoothOpcode::Connect : BluetoothOpcode::Pair;
+            const char* word = op == BluetoothOpcode::Disconnect ? "Disconnect" : op == BluetoothOpcode::Connect ? "Connect" : "Pair";
+            const char* doing = op == BluetoothOpcode::Disconnect ? "Disconnecting…" : op == BluetoothOpcode::Connect ? "Connecting…" : "Pairing…";
+            auto act = std::make_shared<ButtonWidget>(tr(word), nullptr);
+            act->setOnPressed([weak = std::weak_ptr(act), ask, op, doing, addr] {
+                if (auto b = weak.lock()) b->setText(tr(doing));
+                ask(op, addr);
+            });
+            act->setFixedSize(124, 30);
+            act->setAccessibilityLabel(name + ", " + tr(word));
+            auto row = std::make_shared<FlexRow>(std::vector<std::shared_ptr<Widget>>{label, std::make_shared<Spacer>(12, 1), act});
+            if (yours) {
+                auto remove = std::make_shared<ButtonWidget>(tr("Remove"), [ask, addr, name] {
+                    Dialog::confirm(trf("Remove {0}?", {name}), tr("To use it here again, pair it again."), tr("Remove"),
+                                    [ask, addr] { ask(BluetoothOpcode::Forget, addr); });
+                });
+                remove->setFixedSize(90, 30);
+                remove->setAccessibilityLabel(trf("Remove {0}", {name}));
+                row->addChild(std::make_shared<Spacer>(8, 1));
+                row->addChild(remove);
+            }
+            row->setCrossAxisAlignment(CrossAxisAlignment::Center);
+            list.addChild(std::make_shared<Spacer>(1, 4));
+            list.addChild(row);
+        }
+    }
+    if (all.empty()) list.addChild(std::make_shared<TextWidget>(tr("No devices"), textSize(TextRole::Body)));
+    XApplication::requestFrame();
+}
 // Why a VPN's file wasn't added, in the desktop's language.
 static std::string vpnRefusal(std::string_view s) {
     constexpr std::string_view before = "The system has one named ", after = " already. Rename the file.";
@@ -1694,6 +1752,8 @@ int main(int argc, char** argv) {
                 static uint32_t asked = 0;
                 const uint32_t mine = ++asked;
                 static std::function<void(uint32_t)> fetch;
+                static std::vector<BluetoothDevice> got;
+                got.clear();
                 fetch = [bt_device_col, mine](uint32_t page) {
                     if (!g_xbus) return;
                     g_xbus->Call("com.freebsdx.Bluetooth",
@@ -1701,49 +1761,10 @@ int main(int argc, char** argv) {
                         {reinterpret_cast<const uint8_t*>(&page), sizeof(page)},
                         [bt_device_col, mine, page](const XBusMessage& resp) {
                             if (mine != asked) return;
-                            BluetoothDevicePage pg_resp{};
-                            std::memcpy(&pg_resp, resp.payload_, sizeof(pg_resp));
-                            if (page == 0) bt_device_col->clearChildren();
-                            for (uint32_t i = 0; i < pg_resp.count_ && i < 1; ++i) {
-                                const auto& dev = pg_resp.devices_[i];
-                                const std::string name = dev.name_[0] ? dev.name_ : dev.addr_.str_;
-                                const std::string state = dev.connected_ ? fbx::xkit::tr("Connected")
-                                                        : dev.paired_    ? fbx::xkit::tr("Paired") : "";
-                                auto label = std::make_shared<TextWidget>(
-                                    name + (dev.connected_ ? "  " ICON_DOT : "  " ICON_RING) +
-                                    (state.empty() ? "" : "  " + state), 12.0f);
-                                // One button for what can be done next: Pair one never paired
-                                // (connecting pairs it), Connect a paired one, Disconnect.
-                                const auto op = dev.connected_ ? BluetoothOpcode::Disconnect
-                                              : dev.paired_    ? BluetoothOpcode::Connect : BluetoothOpcode::Pair;
-                                const char* word = op == BluetoothOpcode::Disconnect ? "Disconnect"
-                                                 : op == BluetoothOpcode::Connect    ? "Connect" : "Pair";
-                                const char* doing = op == BluetoothOpcode::Disconnect ? "Disconnecting…"
-                                                  : op == BluetoothOpcode::Connect    ? "Connecting…" : "Pairing…";
-                                const std::string addr = dev.addr_.str_;
-                                auto act = std::make_shared<ButtonWidget>(fbx::xkit::tr(word), nullptr);
-                                std::weak_ptr<ButtonWidget> weak = act;
-                                act->setOnPressed([weak, op, doing, addr]() {
-                                    if (!g_xbus) return;
-                                    if (auto b = weak.lock()) b->setText(fbx::xkit::tr(doing));
-                                    if (g_bt_note) g_bt_note("");
-                                    BluetoothDeviceRequest req{};
-                                    std::strncpy(req.addr_.str_, addr.c_str(), sizeof(req.addr_.str_) - 1);
-                                    g_xbus->Call("com.freebsdx.Bluetooth", static_cast<uint32_t>(op),
-                                                 {reinterpret_cast<const uint8_t*>(&req), sizeof(req)},
-                                                 [](const XBusMessage&) {});
-                                });
-                                act->setFixedSize(124, 30);
-                                act->setAccessibilityLabel(name + ", " + fbx::xkit::tr(word));
-                                auto row = std::make_shared<FlexRow>(std::vector<std::shared_ptr<Widget>>{
-                                    label, std::make_shared<Spacer>(12, 1, true), act});
-                                row->setCrossAxisAlignment(CrossAxisAlignment::Center);
-                                bt_device_col->addChild(std::make_shared<Spacer>(1, 4));
-                                bt_device_col->addChild(row);
-                            }
-                            if (page == 0 && pg_resp.total_ == 0)
-                                bt_device_col->addChild(std::make_shared<TextWidget>(fbx::xkit::tr("No devices"), textSize(TextRole::Body)));
-                            if (pg_resp.has_more_) fetch(page + 1);
+                            const auto pg = settings::as<BluetoothDevicePage>(resp);
+                            if (pg.count_ > 0) got.push_back(pg.devices_[0]);
+                            if (pg.has_more_) { fetch(page + 1); return; }
+                            showBluetoothDevices(*bt_device_col, got);
                         });
                 };
                 fetch(0);
